@@ -81,3 +81,20 @@ Run `python -m unittest discover -s tests -v`. Tests cover parsing, duplicate ha
 ## v0.3 development: Octopus rate recovery
 
 Manual and scheduled syncs now attempt to recover up to 90 days of saved attributes for the selected previous-day rates event from Home Assistant Recorder. This is a local best-effort recovery, not an Octopus API backfill: only retained and recorded attributes can be recovered (default Recorder retention is 10 days). Older recovered rates fill missing slots only, while the current event can update existing observations. Manual rates retain precedence. The selected event also triggers a sync when its rates change, without waiting for 08:00. Invalid snapshots are skipped; no capped rates are imported and Intelligent-adjusted rates remain opt-in estimates. The sync logs counts of stored hourly rows, sessions, effective tariff slots and uncovered charging slots, without meter identifiers. Existing statistics IDs and ledger keys are unchanged. Portal automation and native uploads remain outstanding. Validate on a test Home Assistant installation before merging.
+
+
+## Portal client development (9 December 2026)
+
+The development branch now contains an experimental read-only client for the
+observed ChargeLogs and hourly-history endpoints, plus in-memory parsing of the
+JSON-wrapped session CSV. It is not connected to HA setup or the daily sync.
+Cognito and its ID-token refresh call path are confirmed in the portal's public
+code; successful live renewal and an independent private sign-in flow remain
+unverified. The client requires a future renewable ID-token provider; no token
+paste field or password collection is included. Existing manual imports,
+statistics IDs and ledger keys are preserved.
+
+See [the dated investigation and validation report](docs/portal-investigation.md)
+for evidence, tests, sample energy checks and blockers. To run the expanded test
+suite, first install `aiohttp>=3.11,<4` in a virtual environment. The integration
+uses aiohttp already supplied by Home Assistant; it adds no manifest requirement.

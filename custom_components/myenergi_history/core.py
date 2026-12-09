@@ -1,6 +1,7 @@
 """Pure CSV processing; timestamps are UK local unless explicitly offset."""
 import csv
 import math
+from io import StringIO
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -91,39 +92,47 @@ def statistics(ledger, rates):
 
 def read_sessions(path, cutoff):
     """Store only completed sessions; identity is charger + plugged timestamp."""
-    result = {}
     with open(path, encoding='utf-8-sig', newline='') as f:
-        reader = csv.DictReader(f)
-        required = {'Zappi Serial', 'Charge Delivered (kWh)', 'Green Energy Delivered (kWh)'}
-        for prefix in ('Plugged', 'Unplugged', 'Charge Start', 'Charge Stop'):
-            required.update({prefix+' Date', prefix+' Time'})
-        if not required.issubset(reader.fieldnames or []):
-            raise ValueError('Unrecognised charging session format')
-        for row in reader:
-            serial = row['Zappi Serial'].strip()
-            if not serial.isdigit():
-                raise ValueError('Invalid Zappi serial')
-            def ts(prefix):
-                return local_timestamp(row[prefix+' Date']+' '+row[prefix+' Time'])
-            if not row['Unplugged Date'] or not row['Unplugged Time']:
-                continue
-            plugged, unplugged = ts('Plugged'), ts('Unplugged')
-            if unplugged > cutoff:
-                continue
-            delivered = number(row['Charge Delivered (kWh)'])
-            green = number(row['Green Energy Delivered (kWh)'])
-            if delivered == 0 and not row['Charge Start Date']:
-                start = stop = plugged
-            else:
-                start, stop = ts('Charge Start'), ts('Charge Stop')
-            if not plugged <= start <= stop <= unplugged or green > delivered:
-                raise ValueError('Invalid charging session bounds or energy')
-            key = f'{serial}|{plugged.isoformat()}'
-            item = {'serial':serial,'plugged':plugged.isoformat(), 'unplugged':unplugged.isoformat(),
-                    'start':start.isoformat(),'stop':stop.isoformat(),'delivered_kwh':delivered,'green_kwh':green}
-            if key in result and result[key] != item:
-                raise ValueError('Conflicting session identity')
-            result[key] = item
+        return _session_rows(csv.DictReader(f), cutoff)
+
+
+def parse_sessions_csv(text, cutoff):
+    """Parse a decoded portal CSV in memory using the existing ledger identity."""
+    return _session_rows(csv.DictReader(StringIO(text.lstrip("\ufeff"))), cutoff)
+
+
+def _session_rows(reader, cutoff):
+    result = {}
+    required = {'Zappi Serial', 'Charge Delivered (kWh)', 'Green Energy Delivered (kWh)'}
+    for prefix in ('Plugged', 'Unplugged', 'Charge Start', 'Charge Stop'):
+        required.update({prefix+' Date', prefix+' Time'})
+    if not required.issubset(reader.fieldnames or []):
+        raise ValueError('Unrecognised charging session format')
+    for row in reader:
+        serial = row['Zappi Serial'].strip()
+        if not serial.isdigit():
+            raise ValueError('Invalid Zappi serial')
+        def ts(prefix):
+            return local_timestamp(row[prefix+' Date']+' '+row[prefix+' Time'])
+        if not row['Unplugged Date'] or not row['Unplugged Time']:
+            continue
+        plugged, unplugged = ts('Plugged'), ts('Unplugged')
+        if unplugged > cutoff:
+            continue
+        delivered = number(row['Charge Delivered (kWh)'])
+        green = number(row['Green Energy Delivered (kWh)'])
+        if delivered == 0 and not row['Charge Start Date']:
+            start = stop = plugged
+        else:
+            start, stop = ts('Charge Start'), ts('Charge Stop')
+        if not plugged <= start <= stop <= unplugged or green > delivered:
+            raise ValueError('Invalid charging session bounds or energy')
+        key = f'{serial}|{plugged.isoformat()}'
+        item = {'serial':serial,'plugged':plugged.isoformat(), 'unplugged':unplugged.isoformat(),
+                'start':start.isoformat(),'stop':stop.isoformat(),'delivered_kwh':delivered,'green_kwh':green}
+        if key in result and result[key] != item:
+            raise ValueError('Conflicting session identity')
+        result[key] = item
     return result
 
 
