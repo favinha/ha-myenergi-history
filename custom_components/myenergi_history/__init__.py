@@ -1,15 +1,18 @@
 """Read-only historical CSV importer with optional Octopus rate capture."""
 import asyncio
 import logging
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timezone, timedelta
+from functools import partial
 from pathlib import Path
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
+from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.components.recorder.statistics import async_add_external_statistics
 from homeassistant.components.recorder.models import StatisticMeanType
-from .core import UK, read_usage, read_rates, statistics, read_sessions, reconcile, event_rates
+from .core import UK, read_usage, read_rates, statistics, read_sessions, reconcile, merge_rate_snapshot, missing_rate_slots
 
 DOMAIN = 'myenergi_history'
 _LOGGER = logging.getLogger(__name__)
@@ -36,7 +39,7 @@ async def async_setup_entry(hass, entry):
         rates_path = folder / 'rates.csv'
         return data, sessions, read_rates(rates_path) if rates_path.exists() else {}
 
-    async def sync(_=None):
+    async def sync(_=None, *, rate_snapshot=None):
         if not cfg.get('confirm_hourly_average'):
             _LOGGER.warning('Import disabled until hourly-average interpretation is confirmed')
             return
@@ -54,33 +57,49 @@ async def async_setup_entry(hass, entry):
             old.setdefault('sessions',{}).update(sessions)
             entity = cfg.get('octopus_rate_entity')
             if entity:
-                state = hass.states.get(entity)
-                if state is not None:
+                # Recover only retained Recorder event attributes. Older history
+                # fills gaps; it must never overwrite an existing observation.
+                if rate_snapshot is None:
                     try:
-                        items = state.attributes.get('rates',[])
-                        base = event_rates(items,cutoff)
-                        adjusted = event_rates([r for r in items if r.get('is_intelligent_adjusted')],cutoff,True)
-                        # A newly observed rate replaces any previous observation for that slot.
-                        for key in base:
-                            old['adjusted_rates'].pop(key,None)
-                        for key in adjusted:
-                            old['rates'].pop(key,None)
-                        old['rates'].update(base)
-                        old['adjusted_rates'].update(adjusted)
-                    except (ValueError,KeyError,TypeError):
-                        _LOGGER.warning('Octopus rate attributes invalid; retaining prior rates')
+                        history = await get_instance(hass).async_add_executor_job(
+                            partial(get_significant_states, hass, now - timedelta(days=90),
+                                    now, entity_ids=[entity], include_start_time_state=False,
+                                    significant_changes_only=False, no_attributes=False))
+                        recovered, recovered_adjusted = {}, {}
+                        for previous in history.get(entity, []):
+                            try:
+                                merge_rate_snapshot(recovered, recovered_adjusted,
+                                                    previous.attributes.get('rates', []), cutoff)
+                            except (ValueError, KeyError, TypeError, AttributeError):
+                                continue
+                        for source, target in ((recovered, old['rates']),
+                                               (recovered_adjusted, old['adjusted_rates'])):
+                            for key, rate in source.items():
+                                if key not in old['rates'] and key not in old['adjusted_rates']:
+                                    target[key] = rate
+                    except Exception:
+                        _LOGGER.warning('Unable to recover Octopus rate history; continuing with available rates')
+                    state = hass.states.get(entity)
+                    rate_snapshot = state.attributes.get('rates', []) if state is not None else []
+                try:
+                    merge_rate_snapshot(old['rates'], old['adjusted_rates'], rate_snapshot, cutoff)
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    _LOGGER.warning('Octopus rate attributes invalid; retaining prior rates')
             old.setdefault('manual_rates',{}).update(manual)
             effective = dict(old['rates'])
             if cfg.get('allow_adjusted_rates',False):
                 effective.update(old['adjusted_rates'])
             effective.update(old['manual_rates'])
             old['reconciliation'] = reconcile(old['energy'],old['sessions'],cutoff)
+            missing = missing_rate_slots(old['energy'], effective)
+            _LOGGER.info('Historical energy sync: %d hourly records, %d sessions, %d effective tariff slots, %d missing charging tariff slots',
+                         len(old['energy']), len(old['sessions']), len(effective), missing)
             computed = statistics(old['energy'],effective)
             await store.async_save(old)
             for serial,(energy,cost) in computed.items():
                 for suffix,unit,unit_class,rows in [('energy','kWh','energy',energy),('estimated_cost','GBP',None,cost)]:
                     if rows is None:
-                        _LOGGER.warning('Incomplete historical rates; cost statistics not updated')
+                        _LOGGER.warning('Incomplete historical rates; cost statistics not updated (%d missing charging tariff slots across all chargers)', missing)
                         continue
                     async_add_external_statistics(hass,{'statistic_id':f'{DOMAIN}:zappi_{serial}_{suffix}','source':DOMAIN,'name':f'Zappi {serial} {suffix}','unit_of_measurement':unit,'unit_class':unit_class,'mean_type':StatisticMeanType.NONE,'has_sum':True},rows)
 
@@ -97,7 +116,22 @@ async def async_setup_entry(hass, entry):
         local = now.astimezone(UK)
         if local.hour == 8 and local.minute == 0:
             await scheduled(now)
-    from homeassistant.helpers.event import async_track_utc_time_change
+    from homeassistant.helpers.event import async_track_utc_time_change, async_track_state_change_event
+    entity = cfg.get('octopus_rate_entity')
+    if entity:
+        async def rate_updated(event):
+            state = event.data.get('new_state')
+            previous = event.data.get('old_state')
+            if state is None or state.state in ('unknown', 'unavailable'):
+                return
+            items = state.attributes.get('rates')
+            if not items or (previous is not None and items == previous.attributes.get('rates')):
+                return
+            try:
+                await sync(rate_snapshot=items)
+            except Exception:
+                _LOGGER.error('Octopus event-triggered historical sync failed; check input files and logs')
+        entry.async_on_unload(async_track_state_change_event(hass, [entity], rate_updated))
     entry.async_on_unload(async_track_utc_time_change(hass,hourly,minute=0,second=0))
     entry.async_on_unload(entry.add_update_listener(_reload))
     return True

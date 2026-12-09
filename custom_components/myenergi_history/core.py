@@ -184,3 +184,30 @@ def event_rates(items, cutoff, allow_adjusted=False):
             raise ValueError('Conflicting rate values')
         result[k] = rate
     return result
+
+
+def merge_rate_snapshot(base, adjusted, items, cutoff, *, fill_only=False):
+    """Merge one validated event snapshot; a slot has one provenance."""
+    standard = event_rates(items, cutoff)
+    discounted = event_rates([r for r in items if r.get('is_intelligent_adjusted')], cutoff, True)
+    if standard.keys() & discounted.keys():
+        raise ValueError('Conflicting rate provenance')
+    for source, target, other in ((standard, base, adjusted), (discounted, adjusted, base)):
+        for key, rate in source.items():
+            if fill_only and (key in target or key in other):
+                continue
+            other.pop(key, None)
+            target[key] = rate
+
+
+def missing_rate_slots(ledger, rates):
+    """Count distinct uncovered half-hour slots with nonzero charger usage."""
+    missing = set()
+    for key, kwh in ledger.items():
+        if not kwh:
+            continue
+        t = datetime.fromisoformat(key.split('|', 1)[1])
+        for slot in (t, t + timedelta(minutes=30)):
+            if slot.isoformat() not in rates:
+                missing.add(slot.isoformat())
+    return len(missing)

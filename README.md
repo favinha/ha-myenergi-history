@@ -77,3 +77,7 @@ This is a development alpha in the personal repository. Brand icon, HA runtime t
 ### Tests
 
 Run `python -m unittest discover -s tests -v`. Tests cover parsing, duplicate handling, cost calculation, DST rejection, multi-charger session identity, session correction, missing data, rate validation/opt-in and backfill windows. No Home Assistant runtime, portal login or live Octopus API test is claimed.
+
+## v0.3 development: Octopus rate recovery
+
+Manual and scheduled syncs now attempt to recover up to 90 days of saved attributes for the selected previous-day rates event from Home Assistant Recorder. This is a local best-effort recovery, not an Octopus API backfill: only retained and recorded attributes can be recovered (default Recorder retention is 10 days). Older recovered rates fill missing slots only, while the current event can update existing observations. Manual rates retain precedence. The selected event also triggers a sync when its rates change, without waiting for 08:00. Invalid snapshots are skipped; no capped rates are imported and Intelligent-adjusted rates remain opt-in estimates. The sync logs counts of stored hourly rows, sessions, effective tariff slots and uncovered charging slots, without meter identifiers. Existing statistics IDs and ledger keys are unchanged. Portal automation and native uploads remain outstanding. Validate on a test Home Assistant installation before merging.

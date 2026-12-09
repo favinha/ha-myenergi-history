@@ -46,4 +46,27 @@ class TestRates(unittest.TestCase):
     def test_invalid_interval(self):
         row=self.item();row['end']='2026-12-07T23:31:00Z'
         with self.assertRaises(ValueError):core.event_rates([row],CUTOFF)
+    def test_snapshot_replaces_provenance(self):
+        base, adjusted = {}, {}
+        key = '2026-12-07T23:00:00+00:00'
+        core.merge_rate_snapshot(base, adjusted, [self.item()], CUTOFF)
+        core.merge_rate_snapshot(base, adjusted, [self.item(is_intelligent_adjusted=True)], CUTOFF)
+        self.assertEqual(base, {})
+        self.assertEqual(adjusted, {key: .07})
+        core.merge_rate_snapshot(base, adjusted, [self.item()], CUTOFF, fill_only=True)
+        self.assertEqual(adjusted, {key: .07})
+        core.merge_rate_snapshot(base, adjusted, [self.item()], CUTOFF)
+        self.assertEqual(base, {key: .07})
+        self.assertEqual(adjusted, {})
+    def test_snapshot_conflict_is_atomic(self):
+        base, adjusted = {}, {}
+        with self.assertRaises(ValueError):
+            core.merge_rate_snapshot(base, adjusted, [self.item(), self.item(is_intelligent_adjusted=True)], CUTOFF)
+        self.assertEqual((base, adjusted), ({}, {}))
+    def test_missing_slots_count_unique_charging_intervals(self):
+        ledger = {'123|2026-12-07T23:00:00+00:00': 2,
+                  '456|2026-12-07T23:00:00+00:00': 3,
+                  '123|2026-12-07T22:00:00+00:00': 0}
+        self.assertEqual(core.missing_rate_slots(ledger, {}), 2)
+        self.assertEqual(core.missing_rate_slots(ledger, {'2026-12-07T23:00:00+00:00': .066}), 1)
 if __name__=='__main__':unittest.main()
