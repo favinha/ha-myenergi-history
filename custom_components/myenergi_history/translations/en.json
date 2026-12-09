@@ -1,0 +1,30 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Historical energy",
+        "description": "Import CSV exports and optionally read Octopus rates. Confirm the hourly CSV interpretation before importing.",
+        "data": {
+          "confirm_hourly_average": "Confirm hourly average kW and interval start timestamps",
+          "octopus_rate_entity": "Octopus previous day rates event (optional)",
+          "allow_adjusted_rates": "Accept estimated Intelligent adjusted rates"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Historical energy is already configured"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Historical energy options",
+        "data": {
+          "confirm_hourly_average": "Confirm hourly average kW and interval start timestamps",
+          "octopus_rate_entity": "Octopus previous day rates event (optional)",
+          "allow_adjusted_rates": "Accept estimated Intelligent adjusted rates"
+        }
+      }
+    }
+  }
+}

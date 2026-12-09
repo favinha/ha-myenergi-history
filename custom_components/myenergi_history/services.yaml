@@ -1,0 +1,3 @@
+sync:
+  name: Synchronise historical Zappi energy
+  description: Import usage and charging-session CSV files, read configured Octopus rates, reconcile sessions and queue historical statistics.
