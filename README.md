@@ -1,0 +1,79 @@
+# myenergi Historical Energy — v0.2.0 alpha
+
+**Development preview: manual CSV imports only.** See the v0.2.0 update below for current setup; the original prototype instructions are retained for reference.
+
+Read-only, local CSV importer for Zappi. Does not call the charger or Octopus and does not log into the myenergi portal. This is a development prototype, not a production-ready release. Home Assistant runtime and Recorder compatibility have not been tested on a live installation.
+
+## Installation (manual)
+
+1. Back up Home Assistant. Copy `custom_components/myenergi_history` into `/config/custom_components/`.
+2. Create `/config/myenergi_history/` and put the Device Use CSV exports there, retaining their `myenergi-graph-energy-usage-*.csv` names.
+3. Confirm with myenergi that the hourly kW values are hourly averages and timestamps mark the beginning of an hour. Only then enable the following in `configuration.yaml`:
+
+```yaml
+myenergi_history:
+  confirm_hourly_average: true
+  hour: 8
+  minute: 0
+```
+
+4. Confirm HA timezone is Europe/London, restart, and call `myenergi_history.sync` in Developer Tools > Actions. Scheduled imports run at 08:00 HA local time. They read local files only; downloading is manual for this version.
+5. Under Energy > Individual devices select `myenergi_history:zappi_<serial>_energy` after Recorder processes the queued statistics. Verify the first day and subsequent days against the portal before relying on the result.
+
+The importer excludes the current local day and future data, merges overlapping exports by serial and timestamp (newest file modification wins), retains a persistent ledger, and recomputes cumulative statistics to avoid duplicate additions. Retain your source CSVs. Do not remove existing statistics while changing the interpretation of the source data. Missing hours are not filled; gaps may reflect incomplete exports. Ambiguous or nonexistent local DST timestamps are rejected rather than guessed. The current parser supports the exact sample heading `My home-<serial> (kW)` only.
+
+## Optional estimated cost
+
+Supply `/config/myenergi_history/rates.csv` with one applicable tariff rate per half hour, e.g. (illustrative rates only):
+
+```csv
+start,gbp_per_kwh
+2026-12-07T23:00:00+00:00,0.07
+2026-12-07T23:30:00+00:00,0.07
+```
+
+Use historical effective rates, including verified eligible Intelligent Octopus dispatch discounts. The importer assumes energy is evenly distributed across each hour when rates differ. It estimates grid-equivalent costs, not actual billed EV costs; solar, Powerwall, losses and standing charges are not attributed. If rates are missing for any nonzero hour, the cost series is not updated. Previously imported cost statistics may remain visible and stale. Rate and energy corrections are retained and cumulative statistics recomputed. The estimated cost is an external GBP statistic; it is not a dedicated live HA sensor. Do not add it to household grid costs (double counting).
+
+## Outstanding work
+
+- Verify portal authentication, report download endpoints, permissions and rate limits. No credentials or session cookies are needed by this prototype. Do not share credentials or tokens in chat.
+- Verify hourly averages, timestamp conventions, export completeness, and daylight saving handling with myenergi.
+- Implement automated portal download, 90-day initial backfill and rolling seven-day fetch, authenticated Octopus history/dispatch adapter, manual upload UI, session parsing and reconciliation, diagnostics and dedicated summary sensors.
+- Test Recorder and Energy Dashboard integration in actual HA 2026.11+; HACS repository publishing and config flow are not included. HACS-style layout is provided only.
+
+## Tests
+
+`python -m unittest discover -s tests -v` (standard library only). These exercise the pure parser and cost calculations, not the HA runtime.
+
+## v0.2.0 development update (2026-12-08)
+
+This alpha extends the original prototype. The section above describes the original version; the instructions below supersede its YAML setup instructions. Existing statistic IDs and storage key are preserved. Back up `/config/.storage` and Recorder before upgrading. Do not edit the storage ledger by hand.
+
+### Configuration
+
+1. Copy the integration directory as above. Restart HA.
+2. Settings > Devices & services > Add integration > myenergi Historical Energy. Confirm the hourly-average/interval-start assumption only after verifying it. Legacy YAML configuration is imported into a single config entry; remove the old YAML block after successful migration. Scheduling is fixed at 08:00 Europe/London, including DST, regardless of HA's local timezone; legacy custom hour/minute settings are not retained.
+3. Place the Device Use and Charging Sessions exports in `/config/myenergi_history/`, keeping the original filename prefixes. The `myenergi_history.sync` action imports them manually. The scheduled sync reads all available exports; it retains old historical records and replaces matching keys from newer files. Existing data is not truncated to 90 days. Never include real exports in Git.
+4. Optional: select the **previous day rates** event from the existing Octopus Energy integration (import meter only). At each sync the current event's rate attributes are copied into the ledger. Historical manual `rates.csv` takes precedence. Rates adjusted for Intelligent dispatches are retained separately and excluded unless you opt in. Capped rates are skipped. Check the meter, tariff, configured Intelligent mode and actual bill. No Octopus controls or services are called. The event only provides rates available when read: missing dates must be supplied manually; no automatic REST/account backfill yet. If cost coverage is incomplete, the existing cost statistic may remain stale; do not use it for billing.
+5. Use Developer Tools > Actions > `myenergi_history.sync` to reimport. Select the existing `myenergi_history:zappi_<serial>_energy` statistics under Energy > Individual devices. HA Recorder runtime remains untested. If you have already configured another Zappi consumption statistic, do not add both.
+
+### Reconciliation and data semantics
+
+- Usage: same hourly-average assumption and local-time cutoff as v0.1.0. The 7-day rolling window and 90-day initial backfill dates are implemented as a pure planner, not a remote download. Manual imports may include any prior date.
+- Sessions: complete sessions keyed by charger serial and plug-in timestamp; overlapping exports replace matching keys. Sessions unplugged on the current day may be stored once complete, but comparison is deferred until the charge stop is before the usage cutoff. Session values are never added to hourly usage. Session identity may be ambiguous if the portal revises the plug-in timestamp; no deletion inference from missing rows. Session records retain reported green energy but not personal authorisation/friendly names.
+- Reconciliation: hourly usage is apportioned by overlap with reported first start/last stop; boundary hours assume uniform power, and gaps/paused charging can bias the estimate. Missing usage is flagged rather than treated as zero. Results are stored locally; dedicated session/cost sensors and UI diagnostics are pending. Do not interpret differences as measured charging losses.
+- Cost: grid-equivalent estimate only, no verified solar or battery attribution. Hourly data cannot resolve within-hour changes. No actual bill or discounted-rate guarantee. An incomplete rate series does not overwrite the previous cost statistic; verify freshness manually.
+
+### Portal authentication discovery (blocker)
+
+myenergi documents the portal export procedure, but not an authenticated API for these exact CSV exports. No guessed endpoints, hard-coded credentials, or unverified login code is included. Do not generate a new device API key for this purpose (it may invalidate the key used by other integrations).
+
+To implement the transport safely, use a signed-in browser's Developer Tools > Network, then export Device Use and Charging Sessions separately for a short known date range. Determine whether the CSV is returned by an HTTP request or generated locally from JSON. Record only request method, origin and path, non-secret parameter **names** and types, pagination/date/charger selectors, response content type and redacted schema; for authentication record only the redirect origins and whether a documented OAuth/session mechanism exists. Remove cookie, authorization, token, password, account IDs, serials, query values and response data before sharing. Never share a raw HAR, browser profile, or copy-as-cURL containing credentials. If browser automation is required rather than an API, evaluate an isolated local exporter; avoid browser dependencies inside the HA integration. Validate against both real CSV formats, use the least-privilege access available, and only use verified read-only export operations. Manual CSV import remains functional in the interim.
+
+### Release readiness
+
+This is a development alpha in the personal repository. Brand icon, HA runtime test, hassfest and HACS validation are outstanding. Do not publish raw CSV files, credentials or real serial numbers. Validate the integration before creating a release.
+
+### Tests
+
+Run `python -m unittest discover -s tests -v`. Tests cover parsing, duplicate handling, cost calculation, DST rejection, multi-charger session identity, session correction, missing data, rate validation/opt-in and backfill windows. No Home Assistant runtime, portal login or live Octopus API test is claimed.
