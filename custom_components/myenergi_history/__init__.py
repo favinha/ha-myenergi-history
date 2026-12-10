@@ -1,5 +1,6 @@
 """Read-only historical CSV importer with optional Octopus rate capture."""
 import asyncio
+import copy
 import logging
 from datetime import datetime, time, timezone, timedelta
 from functools import partial
@@ -18,7 +19,8 @@ from homeassistant.components.recorder.models import StatisticMeanType
 from .credentials import REF
 from .ha_auth import async_setup_portal, async_unload_portal, async_remove_portal
 from .downloads import HistoryDownloads
-from .history import merge_downloaded_energy, remember_statistic_baselines
+from .history import merge_downloaded_energy, remember_statistic_baselines, apply_saved_corrections, correct_cached_zeros
+from .rate_recovery import RateRecovery, missing_slots
 from .portal import PortalAuthError, PortalError
 from .core import UK, read_usage, read_rates, statistics, read_sessions, reconcile, merge_rate_snapshot, missing_rate_slots
 
@@ -39,6 +41,7 @@ async def async_setup_entry(hass, entry):
     downloads = HistoryDownloads(hass, portal)
     folder = Path(hass.config.path('myenergi_history'))
     store = Store(hass, 1, DOMAIN)
+    rates_recovery = RateRecovery(hass, cfg.get('octopus_rate_entity'))
     lock = asyncio.Lock()
     sync_state = {'downloads': downloads, 'lock': lock, 'stopped': False}
 
@@ -52,17 +55,18 @@ async def async_setup_entry(hass, entry):
         rates_path = folder / 'rates.csv'
         return data, sessions, read_rates(rates_path) if rates_path.exists() else {}
 
-    async def sync(_=None, *, rate_snapshot=None):
+    async def sync(_=None, *, rate_snapshot=None, recover_rates=False, correction_hours=None, correction_serial=None):
         if not cfg.get('confirm_hourly_average'):
             _LOGGER.warning('Import disabled until hourly-average interpretation is confirmed')
             return
         async with lock:
             if sync_state['stopped']:
                 return
+            event_only = rate_snapshot is not None
             now = datetime.now(UK)
             cutoff = datetime.combine(now.date(),time.min,UK).astimezone(timezone.utc)
             data, sessions, manual = await hass.async_add_executor_job(read_files,cutoff,now)
-            old = await store.async_load() or {'energy':{},'rates':{}}
+            old = copy.deepcopy(await store.async_load() or {'energy':{},'rates':{}})
             remember_statistic_baselines(old, data)
             try:
                 remote, remote_sessions = await downloads.async_cached()
@@ -70,6 +74,13 @@ async def async_setup_entry(hass, entry):
                 remote, remote_sessions = {}, {}
                 _LOGGER.warning('Downloaded history unavailable; retaining previous data and CSV imports')
             merge_downloaded_energy(old, remote, data)
+            apply_saved_corrections(old, data)
+            corrected = 0
+            if correction_hours is not None:
+                try:
+                    corrected = correct_cached_zeros(old, remote, correction_hours, now, correction_serial)
+                except ValueError as error:
+                    raise HomeAssistantError(str(error)) from None
             # Legacy v0.1 rates were exclusively manually supplied.
             if 'manual_rates' not in old:
                 old['manual_rates'] = old.pop('rates', {})
@@ -112,6 +123,15 @@ async def async_setup_entry(hass, entry):
             if cfg.get('allow_adjusted_rates',False):
                 effective.update(old['adjusted_rates'])
             effective.update(old['manual_rates'])
+            recovery_result = {}
+            if recover_rates or (cfg.get('automatic_rate_recovery') and not event_only):
+                recovered, recovery_result = await rates_recovery.async_recover(old['energy'], effective, old.setdefault('rate_recovery',{}), now)
+                for key, value in recovered.items():
+                    if key not in effective:
+                        old['rates'][key] = value
+                        effective[key] = value
+            if cfg.get('automatic_rate_recovery'):
+                rates_recovery.pending = bool(missing_slots(old['energy'], effective))
             old['reconciliation'] = reconcile(old['energy'],old['sessions'],cutoff)
             missing = missing_rate_slots(old['energy'], effective)
             _LOGGER.info('Historical energy sync: %d hourly records, %d sessions, %d effective tariff slots, %d missing charging tariff slots',
@@ -124,6 +144,17 @@ async def async_setup_entry(hass, entry):
                         _LOGGER.warning('Incomplete historical rates; cost statistics not updated (%d missing charging tariff slots across all chargers)', missing)
                         continue
                     async_add_external_statistics(hass,{'statistic_id':f'{DOMAIN}:zappi_{serial}_{suffix}','source':DOMAIN,'name':f'Zappi {serial} {suffix}','unit_of_measurement':unit,'unit_class':unit_class,'mean_type':StatisticMeanType.NONE,'has_sum':True},rows)
+            return {**recovery_result, 'corrected_hours': corrected, 'stored_hours':len(old['energy']),
+                    'missing_rate_slots':missing, 'published_cost_series':sum(cost is not None for _,cost in computed.values())}
+
+    async def service_recover_rates(call):
+        return await sync(recover_rates=True)
+
+    async def service_correct_zeros(call):
+        if not cfg.get('confirm_hourly_average'):
+            raise HomeAssistantError('Confirm the hourly energy interpretation before correcting history')
+        return await sync(correction_hours=call.data['hours'], correction_serial=call.data.get('charger_serial'))
+
 
     async def download_and_sync(*, full_backfill=False):
         if not cfg.get('confirm_hourly_average'):
@@ -162,6 +193,11 @@ async def async_setup_entry(hass, entry):
     hass.services.async_register(DOMAIN, 'download_history', service_download,
                                  schema=vol.Schema({vol.Optional('full_backfill', default=False): cv.boolean}),
                                  supports_response=SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, 'recover_rates', service_recover_rates,
+                                 schema=vol.Schema({}), supports_response=SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, 'correct_cached_zeros', service_correct_zeros,
+                                 schema=vol.Schema({vol.Required('hours'):vol.All(cv.ensure_list,[cv.string]), vol.Optional('charger_serial'):cv.string}),
+                                 supports_response=SupportsResponse.OPTIONAL)
     # HA time-change helper uses HA local time, so use a UTC hourly callback and
     # check the UK wall clock independently of HA's configured zone and DST.
     async def hourly(now):
@@ -187,12 +223,14 @@ async def async_setup_entry(hass, entry):
     entry.async_on_unload(async_track_utc_time_change(hass,hourly,minute=0,second=0))
     async def recover(now, *, pending_only=True):
         try:
-            if await downloads.async_due(now, pending_only=pending_only):
+            if cfg.get('automatic_downloads') and await downloads.async_due(now, pending_only=pending_only):
                 await download_and_sync()
+            elif cfg.get('automatic_rate_recovery') and (not pending_only or rates_recovery.due(now)):
+                await sync(recover_rates=True)
         except Exception:
             _LOGGER.warning('Portal history recovery deferred; previous data remains available')
 
-    if cfg.get('automatic_downloads'):
+    if cfg.get('automatic_downloads') or cfg.get('automatic_rate_recovery'):
         entry.async_on_unload(async_track_time_interval(hass, recover, timedelta(minutes=15)))
         remove_started = None
 
@@ -216,6 +254,7 @@ async def async_setup_entry(hass, entry):
             remove_started = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, started)
             entry.async_on_unload(cancel_startup)
     sync_state['sync'] = sync
+    sync_state['rate_recovery'] = rates_recovery
     hass.data.setdefault(_SYNC_RUNTIME, {})[entry.entry_id] = sync_state
     return True
 
@@ -223,12 +262,15 @@ async def async_unload_entry(hass,entry):
     runtime = hass.data.get(_SYNC_RUNTIME, {}).pop(entry.entry_id, None)
     if runtime:
         runtime['stopped'] = True
+        runtime['rate_recovery'].stopped = True
         await runtime['downloads'].async_close()
         async with runtime['lock']:
             pass
     await async_unload_portal(hass, entry)
     hass.services.async_remove(DOMAIN,'sync')
     hass.services.async_remove(DOMAIN,'download_history')
+    hass.services.async_remove(DOMAIN,'recover_rates')
+    hass.services.async_remove(DOMAIN,'correct_cached_zeros')
     return True
 
 async def async_remove_entry(hass, entry):

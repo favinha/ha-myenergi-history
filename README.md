@@ -1,8 +1,16 @@
-# myenergi Historical Energy — v0.3.0a1 development
+# myenergi Historical Energy — v0.3.0a2 development
 
 **Development preview: opt-in automatic portal downloads, private sign-in and CSV imports.**
 Read-only historical energy and estimated costs for owned UK Zappi chargers.
 Charging controls and device API keys are unchanged.
+
+## Current follow-up: charging costs and reviewed corrections
+
+Version **0.3.0a2** adds recovery of missing historic Octopus tariff rates through
+the existing connection and explicit, durable corrections for selected manual
+zeros. See [the recovery, correction and cost-display guide](docs/charging-costs.md).
+The changes passed 141 local checks and isolated HA restart/replay acceptance.
+Live recovery and display evidence will be recorded after deployment.
 
 ## Current setup: automatic history (10 December 2026)
 

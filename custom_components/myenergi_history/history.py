@@ -166,3 +166,41 @@ def remember_statistic_baselines(ledger, local):
         for serial, stamp in earliest.items():
             anchors.setdefault(serial, set()).add((stamp - HOUR).isoformat())
     ledger['statistic_baselines'] = {serial: sorted(stamps) for serial, stamps in anchors.items()}
+
+
+def apply_saved_corrections(ledger, local):
+    """Explicit overrides survive an old CSV; a new nonzero manual value wins."""
+    corrections=ledger.setdefault('manual_energy_corrections',{})
+    for key,item in list(corrections.items()):
+        original,replacement=item['original_kwh'],item['replacement_kwh']
+        if key in local and local[key] not in (original,replacement):
+            del corrections[key]
+            continue
+        ledger['energy'][key]=replacement
+        ledger['portal_energy_keys']=[k for k in ledger.get('portal_energy_keys',[]) if k!=key]
+
+
+def correct_cached_zeros(ledger, remote, hours, now, serial=None):
+    """Validate the entire explicit selection before changing any saved interval."""
+    if not hours or len(hours)>24 or len(set(hours))!=len(hours):
+        raise ValueError('Choose between one and 24 distinct UTC hours')
+    plan=[]
+    saved=ledger.get('manual_energy_corrections',{})
+    for value in hours:
+        stamp=datetime.fromisoformat(value.replace('Z','+00:00'))
+        if stamp.tzinfo is None or stamp.utcoffset()!=timedelta(0) or stamp.minute or stamp.second or stamp.microsecond:
+            raise ValueError('Corrections require explicit UTC interval starts')
+        if stamp+HOUR>completed_cutoff(now):raise ValueError('Only completed days can be corrected')
+        candidates=[key for key in remote if key.split('|')[1]==stamp.isoformat() and (serial is None or key.split('|')[0]==serial)]
+        if len(candidates)!=1:raise ValueError('Each hour must match exactly one cached charger')
+        key=candidates[0];replacement=remote[key];old=ledger['energy'].get(key)
+        if type(replacement) not in (int,float) or not math.isfinite(replacement) or replacement<=0:
+            raise ValueError('Each correction needs positive cached portal energy')
+        if key in saved and old==saved[key]['replacement_kwh']:
+            continue
+        if old!=0:raise ValueError('Only existing zero readings can be corrected')
+        plan.append((key,replacement))
+    for key,value in plan:
+        ledger.setdefault('manual_energy_corrections',{})[key]={'original_kwh':0,'replacement_kwh':value,'source':'portal_cache','applied_at':now.astimezone(UTC).isoformat()}
+        ledger['energy'][key]=value
+    return len(plan)

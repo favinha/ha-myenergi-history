@@ -11,7 +11,7 @@ from .credentials import REF, CredentialStorageError, async_replace_credentials,
 from .portal import PortalAuthError, PortalError, PortalRateLimitError
 
 DOMAIN = 'myenergi_history'
-_SETTING_KEYS = ('confirm_hourly_average', 'allow_adjusted_rates', 'octopus_rate_entity', 'automatic_downloads', 'usage_csv_timezone')
+_SETTING_KEYS = ('confirm_hourly_average', 'allow_adjusted_rates', 'octopus_rate_entity', 'automatic_downloads', 'usage_csv_timezone', 'automatic_rate_recovery')
 
 
 def schema(defaults, *, options=False):
@@ -21,6 +21,7 @@ def schema(defaults, *, options=False):
     fields[vol.Optional(key, **({'description': {'suggested_value': defaults[key]}} if defaults.get(key) else {}))] = EntitySelector(
         EntitySelectorConfig(domain='event', integration='octopus_energy'))
     fields[vol.Optional('automatic_downloads', default=defaults.get('automatic_downloads', False))] = bool
+    fields[vol.Optional('automatic_rate_recovery', default=defaults.get('automatic_rate_recovery', False))] = bool
     fields[vol.Optional('usage_csv_timezone', default=defaults.get('usage_csv_timezone', 'Europe/London' if options else 'UTC'))] = SelectSelector(
         SelectSelectorConfig(options=['UTC', 'Europe/London'], translation_key='usage_csv_timezone'))
     if options:

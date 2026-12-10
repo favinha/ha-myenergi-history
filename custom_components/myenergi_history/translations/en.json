@@ -10,7 +10,8 @@
           "allow_adjusted_rates": "Accept estimated Intelligent adjusted rates",
           "connect_portal": "Connect myenergi portal (optional)",
           "automatic_downloads": "Automatically download myenergi history",
-          "usage_csv_timezone": "Device Use CSV timestamp format"
+          "usage_csv_timezone": "Device Use CSV timestamp format",
+          "automatic_rate_recovery": "Recover missing Octopus tariff rates automatically"
         }
       },
       "portal_login": {
@@ -54,7 +55,8 @@
           "allow_adjusted_rates": "Accept estimated Intelligent adjusted rates",
           "portal_action": "Portal connection",
           "automatic_downloads": "Automatically download myenergi history",
-          "usage_csv_timezone": "Device Use CSV timestamp format"
+          "usage_csv_timezone": "Device Use CSV timestamp format",
+          "automatic_rate_recovery": "Recover missing Octopus tariff rates automatically"
         },
         "description": "Automatic downloads include the owned Zappi chargers in the signed-in account, recover up to 90 days initially, then overlap seven days. Disconnecting disables downloads and removes saved credentials while preserving imported statistics."
       },

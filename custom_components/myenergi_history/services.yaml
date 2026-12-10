@@ -11,3 +11,21 @@ download_history:
       default: false
       selector:
         boolean: {}
+recover_rates:
+  name: Recover missing Octopus rates
+  description: Recover bounded seven-day tariff windows using the existing Octopus import meter and its dated agreements. Preserve existing and manually supplied rates. Returns cost coverage without account identifiers.
+correct_cached_zeros:
+  name: Correct selected zero readings from portal history
+  description: Replace only explicitly selected zero readings with positive cached portal values, preserving a correction record across old CSV reimports. Does not change other manual values.
+  fields:
+    hours:
+      name: UTC interval starts
+      description: One to 24 explicit UTC timestamps, including the timezone.
+      required: true
+      selector:
+        object: {}
+    charger_serial:
+      name: Charger serial (optional)
+      description: Required when an interval matches multiple cached chargers.
+      selector:
+        text: {}

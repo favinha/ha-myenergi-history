@@ -164,3 +164,27 @@ class TestCounterAnchors(unittest.TestCase):
         ledger.pop('statistic_baselines')
         history.remember_statistic_baselines(ledger,{})
         self.assertIn('2026-11-30T23:00:00+00:00',ledger['statistic_baselines']['123'])
+
+class TestExplicitCorrections(unittest.TestCase):
+    def test_all_requested_hours_validate_before_any_mutation(self):
+        from copy import deepcopy
+        key='123|'+DAY.isoformat();other='123|'+(DAY+timedelta(hours=1)).isoformat()
+        ledger={'energy':{key:0,other:2}};before=deepcopy(ledger)
+        with self.assertRaises(ValueError):history.correct_cached_zeros(ledger,{key:1,other:5},[DAY.isoformat(),(DAY+timedelta(hours=1)).isoformat()],DAY+timedelta(days=1))
+        self.assertEqual(ledger,before)
+
+    def test_ambiguous_charger_future_and_unaware_hours_are_rejected(self):
+        key='123|'+DAY.isoformat();ledger={'energy':{key:0}}
+        for hours in [[DAY.replace(tzinfo=None).isoformat()],[(DAY+timedelta(minutes=30)).isoformat()],[DAY.isoformat(),DAY.isoformat()]]:
+            with self.assertRaises(ValueError):history.correct_cached_zeros(ledger,{key:1},hours,DAY+timedelta(days=1))
+        with self.assertRaises(ValueError):history.correct_cached_zeros(ledger,{key:1,'456|'+DAY.isoformat():2},[DAY.isoformat()],DAY+timedelta(days=1))
+        with self.assertRaises(ValueError):history.correct_cached_zeros(ledger,{key:1},[DAY.isoformat()],DAY)
+
+    def test_new_nonzero_csv_value_supersedes_explicit_override(self):
+        key='123|'+DAY.isoformat();ledger={'energy':{key:0}}
+        history.correct_cached_zeros(ledger,{key:3},[DAY.isoformat()],DAY+timedelta(days=1))
+        history.merge_downloaded_energy(ledger,{key:99},{key:0});history.apply_saved_corrections(ledger,{key:0})
+        self.assertEqual(ledger['energy'][key],3)
+        history.merge_downloaded_energy(ledger,{key:99},{key:4});history.apply_saved_corrections(ledger,{key:4})
+        self.assertEqual(ledger['energy'][key],4)
+        self.assertEqual(ledger['manual_energy_corrections'],{})
