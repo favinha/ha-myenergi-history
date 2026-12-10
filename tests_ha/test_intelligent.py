@@ -76,7 +76,7 @@ async def test_discovery_uses_registered_meter_and_retained_event_timestamp(hass
     prev = registry.async_get_or_create('event', 'octopus_energy', prefix + 'previous_day_rates', suggested_object_id='renamed_previous')
     current = registry.async_get_or_create('event', 'octopus_energy', prefix + 'current_day_rates', suggested_object_id='renamed_current')
     registry.async_get_or_create('event', 'octopus_energy', prefix + 'next_day_rates')
-    attrs = {'mpan': 'synthetic-point', 'serial_number': 'synthetic-meter', 'is_export': False,
+    attrs = {'mpan': 'synthetic-point', 'serial_number': 'synthetic-meter',
              'event_type': 'octopus_energy_electricity_current_day_rates', 'rates': [
                  {'start': KEY, 'end': (START + timedelta(minutes=30)).isoformat(), 'is_intelligent_adjusted': True, 'value_inc_vat': .066}]}
     hass.states.async_set(prev.entity_id, '2026-12-10T08:00:00Z', {**attrs, 'event_type': 'octopus_energy_electricity_previous_day_rates', 'rates': []})

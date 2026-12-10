@@ -58,6 +58,8 @@ class ObservedDiscounts(unittest.TestCase):
         for field, value in [('mpan', 'wrong'), ('serial_number', 'wrong'), ('is_export', True), ('event_type', 'untrusted')]:
             item = snapshot(); item[3][field] = value
             self.assertFalse(self.read([item])[0])
+        item = snapshot(); item[3].pop('is_export')  # Upstream 19.3.0 event payload omits this flag.
+        self.assertEqual(self.read([item])[0][KEY]['gbp_per_kwh'], .066)
 
     def test_conflicting_observed_prices_are_withheld(self):
         prices, report = self.read([snapshot(), snapshot(value_inc_vat=.07)])

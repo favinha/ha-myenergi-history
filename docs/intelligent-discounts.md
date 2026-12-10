@@ -36,7 +36,9 @@ The action reads up to 90 days of locally retained Recorder attributes from the
 same registered Octopus meter's previous-day, current-day and previous-consumption
 rate events. Registry identities support renamed entities. It verifies import
 meter binding on every snapshot; no API key, account credential or dispatch-control
-method is needed. Disabled entities and Recorder retention can limit coverage.
+method is needed. The import registry identity is checked even when the optional
+`is_export` attribute is absent, as in the 19.3.0 event payload; an explicit export
+flag is rejected. Disabled entities and Recorder retention can limit coverage.
 
 ## Evidence required
 

@@ -40,7 +40,7 @@ def observed_discounts(snapshots, binding, energy, cutoff, now):
     for kind, occurred, written, attrs in snapshots:
         if kind not in KINDS or attrs.get('event_type') != PREFIX + kind:
             continue
-        if (attrs.get('mpan'), attrs.get('serial_number')) != binding or attrs.get('is_export') is not False:
+        if (attrs.get('mpan'), attrs.get('serial_number')) != binding or attrs.get('is_export', False) is not False:
             continue
         try:
             at = min(stamp(occurred), stamp(written))
@@ -114,7 +114,7 @@ async def retained_observations(hass, selected, energy, cutoff, now):
     if state is None or entry is None or entry.platform != 'octopus_energy':
         raise ValueError('Select a registered Octopus import rates event')
     binding = state.attributes.get('mpan'), state.attributes.get('serial_number')
-    if not all(binding) or state.attributes.get('is_export') is not False:
+    if not all(binding) or state.attributes.get('is_export', False) is not False:
         raise ValueError('Select an available Octopus import rates event')
     prefix = PREFIX + f'{binding[1]}_{binding[0]}_'
     if entry.unique_id != prefix + 'previous_day_rates':
