@@ -1,8 +1,9 @@
 # Private Home Assistant sign-in and storage — 10 December 2026
 
-This is development on `v0.3/octopus-rate-recovery`. No live Home Assistant
-installation was accessed or updated, and no real sign-in details were entered
-into this implementation. Main, existing external statistic IDs, the energy
+This is development on `v0.3/octopus-rate-recovery`. The owner privately signed
+in through the new form on an isolated Home Assistant 2026.12.1 instance. Two real renewals across separate process starts passed,
+including persistence of the first renewed session. The live installation was
+not changed by these checks. Main, existing external statistic IDs, the energy
 ledger, charging controls and device API keys remain unchanged.
 
 ## User flow
@@ -93,9 +94,10 @@ an explicit disconnect first. These limits must be considered before release.
 
 ## Tests and compatibility
 
-All external authentication/renewal traffic in the new tests is synthetic or
-mocked. No real username, password, code, JWT or refresh token was supplied by the
-owner. Existing browser renewal verification remains recorded separately in
+All external authentication/renewal traffic in the automated suites is synthetic
+or mocked. Separately, the owner entered sign-in details privately in the isolated
+instance; the real-account results below are distinct from those suites. Existing
+browser renewal verification remains recorded separately in
 [the portal investigation](portal-investigation.md).
 
 | Check | Local result |
@@ -140,11 +142,47 @@ python -m pip install 'homeassistant==2026.12.1' 'pycognito==2024.5.1'
 python -m unittest discover -s tests_latest -v
 ```
 
-Still required before installation/release: privately test the new form against
-an actual account on a separate HA instance; verify that account's MFA/device
-requirements, token rotation and restart behavior; review backup handling; and
-finish the history adapter's data validation and scheduling. No release,
-installation or live-data write is implied by these results.
+## Real-account isolated test (10 December 2026)
+
+The owner privately completed the integration's initial sign-in form on a separate
+Home Assistant 2026.12.1 / Python 3.14.6 instance. Its server listened only on
+127.0.0.1:18123, with an independent configuration, database and storage directory.
+No live configuration, statistics or credentials were copied into it. CSV import
+confirmation was left off and no Octopus rate entity was selected.
+
+A temporary startup check used the integration's runtime and credential-store APIs
+inside the isolated process. It emitted only booleans, timestamps and a safe stage
+name. Credential values, account/device identifiers, response bodies, raw network
+captures and exception messages were not exported. The agent did not read the
+private credential file contents. The helper is outside the repository and was
+removed from the isolated configuration after the two successful checks.
+
+| Check | First restart | Second restart |
+| --- | --- | --- |
+| One existing entry loaded without a new sign-in | Passed | Passed |
+| Saved credential file had mode 0600 | Passed | Passed |
+| Cached runtime session matched the private store | Passed | Passed |
+| Forced GetTokensFromRefreshToken completed | Passed | Passed |
+| New ID token differed from its predecessor | Passed | Passed |
+| Renewed signature, issuer, audience, expiry and account binding verified | Passed | Passed |
+| Renewed ID token read back through the private store | Passed | Passed |
+| Renewed private file retained mode 0600 | Passed | Passed |
+| Previously renewed file loaded unchanged before the next renewal | N/A | Passed |
+
+The refresh-token value did not change during either renewal. This proves renewal
+and persistence for the observed account/session; it does not establish that the
+service always rotates refresh tokens. Rotation and revoked-session behavior
+remain covered by synthetic tests. The forced renewals did not wait for natural
+ID-token expiry or the refresh token's long-term lifetime. No account security
+settings were changed, no other session was signed out, and account-specific MFA
+or remembered-device variants were not separately exercised by this test.
+
+The UI sign-in, two successful real renewals and recovery across process restarts
+are now proven in isolation. Automatic history downloads, device discovery,
+backfill and ingestion remain unconnected; this test did not exercise the history
+endpoints through the new HA session. Their energy-field validation, scheduling,
+long-term session behavior and production backup handling remain unfinished.
+No production release or live installation update is implied by these results.
 
 ## Primary implementation references
 

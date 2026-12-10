@@ -120,8 +120,10 @@ the file is not encrypted. Initial sign-in verifies the ID token's signature,
 issuer, audience and expiry. Existing import settings and statistics are retained.
 
 CSV-only configuration remains the default. Connecting prepares the client but
-does not yet enable automatic remote downloads. This branch has not been installed
-on the working HA instance or authenticated with the owner's real credentials.
+does not yet enable automatic remote downloads. Private real-account sign-in,
+two renewals and saved-session recovery across process restarts have now passed
+on an isolated HA instance. The working HA installation remains unchanged.
+Refresh-token rotation and long-term expiry were not established by this test.
 Earlier notes saying the HA sign-in/provider connection is missing are historical;
 [the current authentication report](docs/private-authentication.md) records the
 implementation, 90 local checks, compatibility versions and remaining limits.
