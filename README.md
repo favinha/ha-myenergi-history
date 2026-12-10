@@ -14,9 +14,11 @@ CSV imports remain available, with existing manual values taking precedence.
 
 Read [the automatic-download guide and test results](docs/automatic-history.md)
 before installing. The complete real-account backfill, restart recovery and
-idempotent overlap were tested on isolated Home Assistant 2026.12.1. **The live
-instance has not received this automatic-download build.** Back up settings and
-Recorder before a later deployment; retain the existing statistic IDs.
+idempotent overlap were tested on isolated Home Assistant 2026.12.1. The owner
+then authorized deployment to live HA after a fresh encrypted settings/history
+backup. Live backfill and overlap replay passed with the original hourly values,
+statistic identities and options preserved. See the guide for the dated evidence.
+Back up settings and Recorder before upgrading; retain the existing statistic IDs.
 
 The suite has 125 checks: 65 parser/transport tests, 58 Home Assistant fixture
 tests and two latest-version storage/lifecycle checks. Costs remain estimates

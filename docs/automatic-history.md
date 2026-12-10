@@ -1,9 +1,10 @@
 # Automatic portal history downloads — development 0.3.0a1
 
 Work continues on `v0.3/octopus-rate-recovery`. This is an opt-in development
-feature tested first in the isolated Home Assistant instance. The live instance
-has not received this automatic-download build. Main and the existing statistic
-identities are preserved.
+feature tested first in the isolated Home Assistant instance and subsequently
+installed on live HA after explicit authorization and a fresh encrypted backup.
+Main and the existing statistic identities are preserved. The dated deployment
+results below distinguish the isolated tests from the live checks.
 
 ## Enable and operate
 
@@ -15,8 +16,8 @@ identities are preserved.
 
 Downloads cover the owned UK Zappi chargers returned by the signed-in account's
 hub/device inventory. No charger controls, schedules, device API keys, business
-classifications or sharing settings are changed. Invitation-based shared accounts,
-other device types are discarded. An unsupported Zappi timezone stops discovery
+classifications or sharing settings are changed. Invitation-based shared accounts
+are not included, and other device types are discarded. An unsupported Zappi timezone stops discovery
 instead of guessing its calendar.
 
 - Enabling downloads or starting HA catches up through the last completed UK day.
@@ -166,8 +167,55 @@ Synthetic tests exercise expiry/renewal through the actual HA portal runtime.
 The final normalized cache was mode 0600. The temporary acceptance helper was
 removed, leaving the normal integration and automatic schedule in the isolated
 instance. Real exports, account/device IDs, credentials and database contents
-remain outside Git. Live integration source, configuration, credentials, database
-and statistics are unchanged by this work.
+remain outside Git. The isolated acceptance phase left live unchanged; the owner
+subsequently authorized the separate deployment below.
+
+## Live deployment and verification — 10 December 2026
+
+A fresh encrypted Home Assistant backup completed before any source replacement,
+including settings, history and installed apps. The recovery kit had already been
+saved privately by the owner. A second local, restricted comparison snapshot
+retained the previous integration source, ledger, import options and this
+integration's statistic rows; it contains no copied renewable credentials.
+
+The deployment fetched only the exact tested commit
+`d077b084fa52cb016c75bda1318e695a8ec2b15c` and explicit integration source paths.
+All 13 files passed the expected SHA-256 checks, Python compilation and JSON
+validation before replacement. Source replacement left the ledger and statistic
+rows unchanged. Home Assistant's configuration check passed before restart.
+After restart, the same statistic rows and values were retained. A local rate
+update had added the two new preservation-metadata sections to the ledger;
+existing hourly values, sessions and manual rates were unchanged.
+
+The existing entry loaded version 0.3.0a1. Automatic downloads were enabled
+through its options flow, retaining the selected Octopus rates event, adjusted
+rate preference, hourly confirmation, legacy CSV timezone and saved connection.
+The saved connection worked without another private sign-in. No credentials or
+browser tokens were copied into deployment commands.
+
+The automatic first batch succeeded. Remaining batches were advanced through
+`myenergi_history.download_history`, retaining all normal request bounds and
+pacing. The full 90-UK-date plan completed with no reported missing-hour or
+ambiguous-session observations. All original hourly values, sessions, manual
+rates and statistic timestamps/identities survived. Fresh read-only Recorder
+checks confirmed monotonic cumulative energy and agreement with the complete
+ledger. Adding earlier history legitimately recomputed the cumulative totals;
+it did not change the original interval energy values.
+
+A subsequent seven-day overlap also completed. After the imports settled, a
+fresh read-only comparison found the same Recorder row count and every stored
+value as before that replay. All 13 installed source files still matched the
+exact tested commit, the normalized cache was mode 0600, and no retry deadline or
+pending backfill remained. The entry stayed configured, with automatic downloads
+enabled. Normal scheduling now refreshes at 08:00 Europe/London.
+
+No statistic was deleted, renamed or manually adjusted. Recorder and CSV files
+were not replaced. No charging controls, Octopus controls or device API keys were
+changed, no additional runtime test component was installed on live, and no
+release or new PR was created. This was not a restore rehearsal, a new forced live
+renewal test, or proof of billing accuracy. Marketplace still records the prior
+installation reference; a default-branch reinstall could replace this manually
+installed development build.
 
 ### Public source snapshot
 

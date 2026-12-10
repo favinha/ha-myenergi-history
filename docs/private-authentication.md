@@ -3,8 +3,8 @@
 **Current follow-up:** the development branch now has opt-in automatic downloads,
 owned-device discovery, restartable backfill and validated hourly ingestion.
 See [automatic history and isolated acceptance results](automatic-history.md).
-The earlier missing-feature statements below describe dated snapshots. The live
-instance retains the preceding authentication-only build.
+The earlier missing-feature statements below describe dated snapshots. After isolated acceptance, the owner authorized a backed-up live deployment;
+the linked report now includes live backfill and replay-preservation checks.
 
 This is development on `v0.3/octopus-rate-recovery`. The owner privately signed
 in through the new form on an isolated Home Assistant 2026.12.1 instance. Two real renewals across separate process starts passed,
