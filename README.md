@@ -2,7 +2,7 @@
 
 **Development preview: CSV imports with optional private portal sign-in.** See the v0.2.0 update below for current setup; the original prototype instructions are retained for reference.
 
-Read-only, local CSV importer for Zappi. Does not call charger controls or Octopus controls. The development branch adds optional private portal sign-in; see the latest section below. This is a development prototype, not a production-ready release. Home Assistant runtime and Recorder compatibility have not been tested on a live installation.
+Read-only, local CSV importer for Zappi. Does not call charger controls or Octopus controls. The development branch adds optional private portal sign-in; see the latest section below. This is a development prototype, not a production-ready release. Live setup and existing-statistics preservation have now been checked after a backed-up development-branch update; see the current authentication report for the limited scope.
 
 ## Installation (manual)
 
@@ -122,7 +122,10 @@ issuer, audience and expiry. Existing import settings and statistics are retaine
 CSV-only configuration remains the default. Connecting prepares the client but
 does not yet enable automatic remote downloads. Private real-account sign-in,
 two renewals and saved-session recovery across process restarts have now passed
-on an isolated HA instance. The working HA installation remains unchanged.
+on an isolated HA instance. That tested source snapshot was subsequently installed
+on the working HA instance after an encrypted settings/history backup. Its
+existing statistics, ledger and import options were verified unchanged after restart.
+Live portal sign-in is pending the owner's private input.
 Refresh-token rotation and long-term expiry were not established by this test.
 Earlier notes saying the HA sign-in/provider connection is missing are historical;
 [the current authentication report](docs/private-authentication.md) records the

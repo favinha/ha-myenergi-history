@@ -2,9 +2,10 @@
 
 This is development on `v0.3/octopus-rate-recovery`. The owner privately signed
 in through the new form on an isolated Home Assistant 2026.12.1 instance. Two real renewals across separate process starts passed,
-including persistence of the first renewed session. The live installation was
-not changed by these checks. Main, existing external statistic IDs, the energy
-ledger, charging controls and device API keys remain unchanged.
+including persistence of the first renewed session. The tested source snapshot
+was subsequently installed on the live instance after a settings/history backup;
+post-restart checks confirmed existing statistics, ledger and options were retained.
+Main, external statistic IDs, charging controls and device API keys are unchanged.
 
 ## User flow
 
@@ -183,6 +184,47 @@ backfill and ingestion remain unconnected; this test did not exercise the histor
 endpoints through the new HA session. Their energy-field validation, scheduling,
 long-term session behavior and production backup handling remain unfinished.
 No production release or live installation update is implied by these results.
+
+## Live source deployment (10 December 2026)
+
+The owner explicitly authorized the live update after the isolated test. An
+encrypted Home Assistant manual backup completed with settings, history and the
+installed apps included; the owner saved the recovery kit privately beforehand.
+The recovery key was not copied into deployment code, reports or commits.
+
+The deployed source is commit `0cbcb2f500253f478f2f10cd9537b6651d7d1f6a` on
+`v0.3/octopus-rate-recovery`. The Marketplace offered the older recorded snapshot,
+so this was a manual source deployment, without changing main, publishing a
+release or opening another PR. Browser file transfers stalled after three files;
+the existing File editor command tool then completed the source update. It fetched
+the exact commit archive over HTTPS, checked all 11 source files against locally
+verified SHA-256 values, compiled Python and parsed JSON before writing, replaced
+only the integration's source files, and verified their hashes again afterward.
+No archive paths outside that explicit source-file list were extracted.
+
+The deployment check opened Recorder in read-only mode and compared only this
+integration's series counts, bounds and latest cumulative values. The ledger's
+bytes were compared by hash. It did not export account/device IDs, private storage
+contents, credentials or raw network captures. The source update preserved the
+statistics and ledger; after the Home Assistant restart the same checks passed
+again. Home Assistant's configuration check also passed before restart.
+
+The existing entry loaded and displayed the new portal connection options. Both
+existing import checkboxes and the existing Octopus rates event selection were
+retained, and the event was available after startup. No statistic was removed,
+renamed, adjusted or re-created by the deployment operation. No manual sync,
+charging control or Octopus control was invoked. Existing schedules remain active.
+
+The manifest still displays version `0.2.0`, and Marketplace retains its older
+installation reference. The verified source commit identifies this development
+snapshot. A Marketplace reinstall from the default branch can replace the manually
+deployed files; it must not be treated as an upgrade to this snapshot.
+
+Live portal authentication is not yet proven: it awaits the owner's private
+sign-in through the existing entry. The isolated real-account test remains the
+evidence for initial authentication and renewal. Automatic history downloads and
+history ingestion remain unfinished, as described above. The source-install and
+retention checks are not a full production acceptance or restore rehearsal.
 
 ## Primary implementation references
 
