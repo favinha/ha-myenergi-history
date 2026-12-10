@@ -125,7 +125,11 @@ two renewals and saved-session recovery across process restarts have now passed
 on an isolated HA instance. That tested source snapshot was subsequently installed
 on the working HA instance after an encrypted settings/history backup. Its
 existing statistics, ledger and import options were verified unchanged after restart.
-Live portal sign-in is pending the owner's private input.
+The owner then signed in privately on live HA. A check using that saved session
+received HTTP 200 and JSON-wrapped CSV from the read-only charging-history export.
+The private session file had mode 0600, and existing statistics and ledger were
+still unchanged. Live forced renewal was not exercised; renewal remains verified
+by the separate isolated tests.
 Refresh-token rotation and long-term expiry were not established by this test.
 Earlier notes saying the HA sign-in/provider connection is missing are historical;
 [the current authentication report](docs/private-authentication.md) records the

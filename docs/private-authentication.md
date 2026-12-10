@@ -220,11 +220,47 @@ installation reference. The verified source commit identifies this development
 snapshot. A Marketplace reinstall from the default branch can replace the manually
 deployed files; it must not be treated as an upgrade to this snapshot.
 
-Live portal authentication is not yet proven: it awaits the owner's private
-sign-in through the existing entry. The isolated real-account test remains the
-evidence for initial authentication and renewal. Automatic history downloads and
-history ingestion remain unfinished, as described above. The source-install and
-retention checks are not a full production acceptance or restore rehearsal.
+The owner subsequently completed live sign-in privately through the existing
+entry. The check below records live initial authentication and history access.
+The source-install and retention checks are not a full production acceptance or
+restore rehearsal.
+
+## Live connection check (10 December 2026)
+
+The owner privately submitted the live sign-in form. It completed successfully,
+and the existing integration entry stayed configured without a setup or
+reauthentication error. One integration-owned session file was present with mode
+0600 and an unexpired saved session.
+
+A narrow check in File editor's existing local command environment used that
+newly saved ID token in memory for one GET to the fixed HTTPS
+`/api/ChargeLogs/DownloadData` endpoint. The charger selector came internally from
+this integration's existing Recorder metadata. The request covered the previous
+completed UTC day with the client's documented query names, ISO-8601 date bounds,
+`M/d/yyyy` date format and `Europe/London` timezone. Redirects and environment
+proxies were disabled, TLS verification stayed enabled, the response was bounded
+to 8 MiB, and no automatic retry was made.
+
+The endpoint returned **HTTP 200**, with an application/json body containing a
+JSON string that parsed as CSV with multiple header columns. This confirms that
+the portal accepted the newly saved HA session for the observed read-only export.
+The check consumed the export in memory; it did not import it or write statistics,
+CSV files or credentials. Tokens, account/device IDs, request query values and
+CSV contents were not printed, included in command text or committed. It was a
+transport/authentication check, not an energy-field or exported-row validation.
+
+The check also verified the deployed source hashes, the unchanged statistics
+ledger and the same existing historical energy series after sign-in. The live
+entry remained configured when the check finished.
+
+This request used a currently valid saved ID token through a small independent
+HTTP check, rather than exercising the HA runtime's PortalClient. It deliberately
+did not renew the session outside the runtime or modify its refresh token.
+**No separate live renewal test was performed.** The two real renewals and restart
+persistence checks in the isolated instance remain the renewal evidence. The
+current build exposes no diagnostic action for forcing renewal in the running
+live HA process. Long-term expiry, refresh-token rotation, account-specific MFA
+variants, automatic history downloads and ingestion remain outstanding.
 
 ## Primary implementation references
 
