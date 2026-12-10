@@ -1,18 +1,24 @@
 """Experimental read-only portal transport; not enabled by the HA config flow.
 
 Authentication is supplied by a renewable ID-token provider. This module never
-reads browser storage, accepts passwords, or persists tokens or response bodies.
+reads browser storage or accepts passwords. Optional credential persistence is
+delegated to a private application-owned callback; response bodies are not logged.
 """
 import asyncio
 import json
+import math
 import re
+import time
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Protocol
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
 ORIGIN = "https://myaccount.myenergi.com"
+COGNITO_ORIGIN = "https://cognito-idp.eu-west-2.amazonaws.com/"
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+MAX_AUTH_RESPONSE_BYTES = 64 * 1024
 
 
 class PortalError(Exception):
@@ -34,6 +40,147 @@ class IdTokenProvider(Protocol):
         Implementations must protect refresh credentials, coalesce concurrent
         renewals, and raise a redacted exception when private sign-in is needed.
         """
+
+
+def _secret(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9_+=./-]+", value))
+
+
+@dataclass(frozen=True)
+class CognitoTokens:
+    """Private credentials from a future sign-in flow, never from chat/browser extraction.
+
+    expires_at is an absolute Unix timestamp, supplied by that flow. No access
+    token is retained because the portal uses the ID token. repr hides all fields.
+    """
+
+    id_token: str = field(repr=False)
+    refresh_token: str = field(repr=False)
+    expires_at: float = field(repr=False)
+    device_key: str | None = field(default=None, repr=False)
+
+    def __post_init__(self):
+        if (not _secret(self.id_token) or not _secret(self.refresh_token)
+                or type(self.expires_at) not in (int, float)
+                or not math.isfinite(self.expires_at)
+                or (self.device_key is not None and not _secret(self.device_key))):
+            raise ValueError("Invalid private portal session")
+
+
+async def _json_body(response, *, limit, content_types):
+    if response.content_type not in content_types:
+        raise PortalError("Unexpected portal response type")
+    body = bytearray()
+    async for chunk in response.content.iter_chunked(65536):
+        body.extend(chunk)
+        if len(body) > limit:
+            raise PortalError("Portal response is too large")
+    try:
+        return json.loads(body)
+    except (ValueError, UnicodeError):
+        raise PortalError("Invalid portal JSON response") from None
+
+
+class CognitoTokenProvider:
+    """Renew a privately authorized session using the observed Cognito operation.
+
+    There is no initial login or HA storage/config-flow connection here. The
+    caller owns a session without default authentication, tracing or cookies.
+    async_store, when supplied, atomically stores CognitoTokens or clears them
+    on None. It must never log its input. Without it, credentials stay in memory.
+    """
+
+    def __init__(self, session: ClientSession, client_id: str, tokens: CognitoTokens,
+                 *, async_store=None, clock=time.time):
+        if not isinstance(client_id, str) or not re.fullmatch(r"[A-Za-z0-9_+]{1,128}", client_id):
+            raise ValueError("Invalid public Cognito client ID")
+        if not isinstance(tokens, CognitoTokens):
+            raise ValueError("A private portal session is required")
+        self._session = session
+        self._client_id = client_id
+        self._tokens = tokens
+        self._async_store = async_store
+        self._clock = clock
+        self._lock = asyncio.Lock()
+        self._generation = 0
+        self._needs_store = False
+
+    async def _store(self):
+        if self._needs_store:
+            if self._async_store is not None:
+                try:
+                    await self._async_store(self._tokens)
+                except Exception:
+                    raise PortalError("Unable to save private portal session") from None
+            self._needs_store = False
+
+    async def _invalidate(self):
+        self._tokens = None
+        self._generation += 1
+        self._needs_store = True
+        await self._store()
+        raise PortalAuthError("Private portal sign-in required")
+
+    async def async_get_id_token(self, *, force_refresh=False):
+        observed_generation = self._generation
+        async with self._lock:
+            pending_store = self._needs_store
+            # A rotated token is never submitted again just because saving it
+            # failed. Retry the private save first, including after cancellation.
+            await self._store()
+            tokens = self._tokens
+            if tokens is None:
+                raise PortalAuthError("Private portal sign-in required")
+            forced = force_refresh and observed_generation == self._generation and not pending_store
+            if not forced and self._clock() + 30 < tokens.expires_at:
+                return tokens.id_token
+            started = self._clock()
+            payload = {"ClientId": self._client_id, "RefreshToken": tokens.refresh_token}
+            if tokens.device_key is not None:
+                payload["DeviceKey"] = tokens.device_key
+            try:
+                async with self._session.post(
+                    COGNITO_ORIGIN, json=payload, allow_redirects=False,
+                    raise_for_status=False, timeout=ClientTimeout(total=30),
+                    headers={"Content-Type": "application/x-amz-json-1.1",
+                             "X-Amz-Target": "AWSCognitoIdentityProviderService.GetTokensFromRefreshToken"},
+                ) as response:
+                    if response.status in (401, 403):
+                        await self._invalidate()
+                    if response.status == 429:
+                        raise PortalRateLimitError("Portal renewal rate limit reached")
+                    if response.status not in (200, 400):
+                        raise PortalError(f"Portal renewal failed (HTTP {response.status})")
+                    result = await _json_body(response, limit=MAX_AUTH_RESPONSE_BYTES,
+                                              content_types={"application/json", "application/x-amz-json-1.1"})
+                    if response.status == 400:
+                        error_type = result.get("__type", "") if isinstance(result, dict) else ""
+                        error_type = error_type.rsplit("#", 1)[-1] if isinstance(error_type, str) else ""
+                        if error_type in {"NotAuthorizedException", "UserNotFoundException",
+                                          "TokenRevokedException", "RefreshTokenReuseException"}:
+                            await self._invalidate()
+                        if error_type == "TooManyRequestsException":
+                            raise PortalRateLimitError("Portal renewal rate limit reached")
+                        raise PortalError("Portal renewal was rejected")
+            except (ClientError, TimeoutError):
+                raise PortalError("Portal renewal connection failed") from None
+            auth = result.get("AuthenticationResult") if isinstance(result, dict) else None
+            if not isinstance(auth, dict):
+                raise PortalError("Invalid portal renewal result")
+            ttl = auth.get("ExpiresIn")
+            if (auth.get("TokenType") != "Bearer" or type(ttl) not in (int, float)
+                    or not math.isfinite(ttl) or ttl <= 0 or not math.isfinite(started + ttl)):
+                raise PortalError("Invalid portal renewal result")
+            try:
+                renewed = CognitoTokens(auth.get("IdToken"), auth.get("RefreshToken", tokens.refresh_token),
+                                        started + ttl, tokens.device_key)
+            except ValueError:
+                raise PortalError("Invalid portal renewal result") from None
+            self._tokens = renewed
+            self._generation += 1
+            self._needs_store = True
+            await self._store()
+            return renewed.id_token
 
 
 def _utc(value):
@@ -60,8 +207,10 @@ class PortalClient:
             for attempt in range(2):
                 try:
                     token = await self._tokens.async_get_id_token(force_refresh=bool(attempt))
-                    if not isinstance(token, str) or not token or re.search(r"\s", token):
+                    if not _secret(token):
                         raise ValueError
+                except PortalError:
+                    raise
                 except Exception:
                     raise PortalAuthError("Portal sign-in or renewal required") from None
                 try:
@@ -81,17 +230,8 @@ class PortalClient:
                             raise PortalRateLimitError("Portal rate limit reached; sync stopped")
                         if response.status != 200:
                             raise PortalError(f"Portal history request failed (HTTP {response.status})")
-                        if response.content_type != "application/json":
-                            raise PortalError("Unexpected portal response type")
-                        body = bytearray()
-                        async for chunk in response.content.iter_chunked(65536):
-                            body.extend(chunk)
-                            if len(body) > MAX_RESPONSE_BYTES:
-                                raise PortalError("Portal history response is too large")
-                        try:
-                            return json.loads(body)
-                        except (ValueError, UnicodeError):
-                            raise PortalError("Invalid portal JSON response") from None
+                        return await _json_body(response, limit=MAX_RESPONSE_BYTES,
+                                                content_types={"application/json"})
                 except (ClientError, TimeoutError):
                     raise PortalError("Portal history connection failed") from None
 

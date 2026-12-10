@@ -1,4 +1,7 @@
-# Portal history investigation — 9 December 2026
+# Portal history investigation — updated 10 December 2026
+
+The initial findings below were gathered on 9 December. Live sign-in and renewal
+were subsequently verified as recorded in the 10 December update.
 
 ## Status and scope
 
@@ -25,7 +28,9 @@ These are implementation observations, not a vendor-supported API contract.
 | OAuth code flow is configured for hosted/social sign-in | Public configuration, with the portal origin as redirect destination |
 | Expired ID/access tokens trigger refresh, then stored tokens are updated | Public Amplify token-orchestrator call path |
 | Refresh calls Cognito `GetTokensFromRefreshToken` | Active token-refresher implementation; supports returned refresh-token replacement |
-| Successful live renewal, lifetime, rotation and reauthentication behavior | **Unverified**; no fresh login or forced renewal was performed |
+| Fresh private sign-in | `InitiateAuth` and `RespondToAuthChallenge` both returned HTTP 200 on 9 December |
+| Successful live renewal | `GetTokensFromRefreshToken` returned HTTP 200 on 10 December, after a normal reload |
+| Exact lifetime, rotation configuration, revoked-session reauthentication | Still unverified against this account |
 
 The distinction between ID and access tokens matters: a future provider must
 return the current **ID** token to this portal client. Presence of OAuth config
@@ -84,7 +89,8 @@ provider interface. It decodes the JSON string export, validates hourly
 envelopes, bounds response size and request time, disables redirects, and
 redacts connection/authentication errors. A 401 asks the provider to renew once
 and replays the read-only request once. A second 401, 403 or 429 stops the sync;
-there is no automatic retry loop. The provider itself is **not implemented**.
+there is no automatic retry loop. The renewable provider was subsequently added
+as described in the dated update below.
 Use a session without credential tracing/default authentication, preferably
 with a `DummyCookieJar`.
 
@@ -111,14 +117,14 @@ authenticate to Cognito or call a live myenergi endpoint. CI uses Python 3.13.
 
 ## Blocked and remaining work
 
-1. Establish a private, repeatable initial authorization mechanism and observe a
-   successful renewal using only redacted operation names/statuses. A signed-in
-   browser session establishes UI access, not independent HA authorization. The
-   current browser automation interface exposes DOM/UI and downloads, not a
-   redacted network-response stream; no browser-token extraction was attempted.
-2. Implement the renewable provider, secure credential lifecycle and private
-   reauthentication flow after the above is verified. No user action or token
-   paste is needed for the code in this commit; automated sign-in is blocked.
+1. Implement a private initial authorization flow within the integration. The
+   browser's private sign-in and live renewal are now verified; they do not grant
+   this Python client independent credentials. No browser-token extraction or
+   manual token-paste field is used. Device discovery is still pending.
+2. Connect the tested renewal provider to the private sign-in flow and secure,
+   atomic application storage, plus a private reauthentication path. These HA
+   connections remain disabled; no credentials from the live session were
+   transferred to Python or Home Assistant.
 3. Validate whole-day hourly data, three-phase fields, missing records and both
    DST transitions against CSV, before any automatic energy ingestion.
 4. Verify endpoint boundaries, limits and device discovery, then connect the
@@ -127,3 +133,76 @@ authenticate to Cognito or call a live myenergi endpoint. CI uses Python 3.13.
 5. Test on a separate HA instance before touching the working installation.
    Native upload, dedicated sync diagnostics and the unified dashboard remain
    separate unfinished features. No release or deployment is implied.
+
+
+## Live renewal and provider update — 10 December 2026
+
+### Browser checks
+
+After the owner privately signed in on 9 December, the browser showed successful
+Cognito `InitiateAuth` and `RespondToAuthChallenge` POST operations (HTTP 200).
+On 10 December, with the same portal session open, the investigator cleared the
+Network request list and reloaded the page normally. The portal made a Cognito
+`GetTokensFromRefreshToken` POST to the eu-west-2 endpoint and received HTTP 200.
+The dashboard stayed signed in without an additional prompt. This was normal
+portal renewal; no console code, token editing, forced expiry or clock change
+was used.
+
+The Charging Sessions page was then opened through the portal. Its read-only
+`GET /api/ChargeLogs/ChargingSessions` returned HTTP 200 and populated the table.
+This confirms history access after renewal in this browser session. It does not
+constitute a live Python-client or Home Assistant test, nor another verification
+of the CSV download endpoint.
+
+Only request metadata, status and the operation name in the non-secret
+`X-Amz-Target` header were examined. Cognito payload/response tabs, portal Bearer
+headers, browser token storage and credential values were not opened or copied.
+No HAR was exported. Native browser control was unavailable during the earlier
+attempt; it resumed after the owner restored the visible window. The former
+claim that network metadata could not be inspected is superseded by these UI
+observations.
+
+### Renewal provider
+
+`CognitoTokenProvider` now implements the verified operation. It accepts a private
+`CognitoTokens` object from a future application sign-in flow and a configurable
+public client ID. No account-specific configuration is hard-coded. The provider
+caches ID tokens, renews within 30 seconds of expiry, coalesces overlapping forced
+renewals, and preserves the refresh token when no replacement is returned.
+
+An optional asynchronous callback must atomically save renewed credentials (or
+clear them on `None`) before the ID token is exposed to the caller. If saving or
+cancellation interrupts a successful rotation, the new credentials remain
+pending in memory; the next call retries saving instead of resubmitting the old
+refresh token. This is not durable recovery across a process crash: the final
+storage/lifecycle design still needs validation. Without a callback, the provider
+is explicitly memory-only.
+
+Revocation, refresh-token reuse, missing users and unauthorized sessions clear
+credentials and require private sign-in. Throttling and transient failures do
+not automatically retry. Redirects, malformed/oversized responses and unsafe
+header values are rejected, and errors/repr omit credentials. No refresh-token
+rotation setting, token lifetime, revocation or expiry configuration was changed
+on the real account. Rotation compatibility is tested locally, not inferred as
+enabled on this account.
+
+The operation and its optional rotated refresh-token response were also checked
+against the [AWS API reference](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_GetTokensFromRefreshToken.html).
+Use a dedicated session without default credentials, cookie handling or request
+tracing. The provider does not implement initial SRP sign-in, OAuth callbacks,
+MFA, HA credential storage or a user-facing authentication form.
+
+### Validation
+
+49 tests pass locally on Python 3.14.6 with aiohttp 3.14.5, including the original
+31 tests. Added tests cover the renewal wire contract, cached expiry margin,
+forced refresh, concurrent callers, rotated and non-rotated refresh tokens,
+optional device keys, failed/cancelled saves, clearing rejected credentials,
+rate limits/transient errors, redirects, invalid/oversized responses, redacted
+errors and credential repr, unsafe header values, and a complete synthetic
+history-401 → Cognito-renewal → history-success sequence.
+
+The private browser session was used only by the portal itself. No real tokens
+were supplied to these tests or the Python provider. Existing HA setup, storage
+keys, statistics and charging controls remain unchanged. The production
+integration still imports local files only; automated portal sync is pending.

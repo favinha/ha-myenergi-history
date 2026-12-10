@@ -169,6 +169,15 @@ class TestPortal(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('private-token-value', str(raised.exception))
         self.assertEqual(self.requests, [])
 
+    async def test_invalid_provider_token_never_reaches_headers(self):
+        for value in ('', 'synthetic\nprivate', 'synthetic\x00private', '\u2603'):
+            async def invalid(**kwargs):
+                return value
+            self.tokens.async_get_id_token = invalid
+            with self.assertRaises(portal.PortalAuthError):
+                await self.logs()
+        self.assertEqual(self.requests, [])
+
     async def test_cancellation_propagates(self):
         async def cancelled(**kwargs):
             raise asyncio.CancelledError
@@ -205,6 +214,238 @@ class TestCsvBoundaries(unittest.TestCase):
             core.parse_sessions_csv('error\nprivate message', END)
         text = CSV.replace('12/7/2026,23:59', '12/8/2026,01:00')
         self.assertEqual(core.parse_sessions_csv(text, END), {})
+
+
+def auth_response(**changes):
+    auth = {'IdToken': 'renewed-synthetic-id', 'RefreshToken': 'rotated-synthetic-refresh',
+            'ExpiresIn': 3600, 'TokenType': 'Bearer'}
+    auth.update(changes)
+    return web.json_response({'AuthenticationResult': auth}, content_type='application/x-amz-json-1.1')
+
+
+class TestCognitoRenewal(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.requests, self.saved = [], []
+        self.responses = [auth_response()]
+        self.now = 1000
+        self.store_error = None
+        self.gate = None
+
+        async def handle(request):
+            self.requests.append({'method': request.method, 'path': request.path,
+                                  'headers': dict(request.headers),
+                                  'body': await request.json() if request.can_read_body else None})
+            if self.gate:
+                await self.gate.wait()
+            return self.responses.pop(0)
+
+        app = web.Application()
+        app.router.add_route('*', '/{path:.*}', handle)
+        self.server = TestServer(app)
+        await self.server.start_server()
+        self.origin = portal.COGNITO_ORIGIN
+        portal.COGNITO_ORIGIN = str(self.server.make_url('/'))
+        self.session = ClientSession(cookie_jar=DummyCookieJar())
+        self.tokens = portal.CognitoTokens('old-synthetic-id', 'old-synthetic-refresh', 2000,
+                                          'synthetic-device-key')
+        self.provider = self.make_provider()
+
+    def make_provider(self):
+        return portal.CognitoTokenProvider(self.session, 'syntheticPublicClient', self.tokens,
+                                           async_store=self.store, clock=lambda: self.now)
+
+    async def store(self, value):
+        if self.store_error:
+            raise self.store_error
+        self.saved.append(value)
+
+    async def asyncTearDown(self):
+        portal.COGNITO_ORIGIN = self.origin
+        await self.session.close()
+        await self.server.close()
+
+    async def test_cached_token_then_expiry_margin(self):
+        self.assertEqual(await self.provider.async_get_id_token(), 'old-synthetic-id')
+        self.assertEqual(self.requests, [])
+        self.now = 1970
+        self.assertEqual(await self.provider.async_get_id_token(), 'renewed-synthetic-id')
+        self.assertEqual(self.saved[0].expires_at, 5570)
+        self.assertEqual(await self.provider.async_get_id_token(), 'renewed-synthetic-id')
+        self.assertEqual(len(self.requests), 1)
+
+    async def test_force_refresh_wire_contract(self):
+        self.assertEqual(await self.provider.async_get_id_token(force_refresh=True), 'renewed-synthetic-id')
+        request = self.requests[0]
+        self.assertEqual((request['method'], request['path']), ('POST', '/'))
+        self.assertEqual(request['headers']['X-Amz-Target'],
+                         'AWSCognitoIdentityProviderService.GetTokensFromRefreshToken')
+        self.assertEqual(request['headers']['Content-Type'], 'application/x-amz-json-1.1')
+        self.assertNotIn('Authorization', request['headers'])
+        self.assertNotIn('Cookie', request['headers'])
+        self.assertEqual(request['body'], {'ClientId': 'syntheticPublicClient',
+                                          'RefreshToken': 'old-synthetic-refresh',
+                                          'DeviceKey': 'synthetic-device-key'})
+
+    async def test_rotation_is_saved_and_used_for_next_renewal(self):
+        self.responses.append(auth_response(IdToken='second-synthetic-id'))
+        await self.provider.async_get_id_token(force_refresh=True)
+        self.assertEqual(self.saved[0].refresh_token, 'rotated-synthetic-refresh')
+        self.assertEqual(await self.provider.async_get_id_token(force_refresh=True), 'second-synthetic-id')
+        self.assertEqual(self.requests[1]['body']['RefreshToken'], 'rotated-synthetic-refresh')
+
+    async def test_non_rotating_refresh_and_optional_device_key(self):
+        self.tokens = portal.CognitoTokens('old-synthetic-id', 'old-synthetic-refresh', 2000)
+        self.provider = self.make_provider()
+        self.responses = [web.json_response({'AuthenticationResult': {
+            'IdToken': 'renewed-synthetic-id', 'TokenType': 'Bearer', 'ExpiresIn': 3600}})]
+        await self.provider.async_get_id_token(force_refresh=True)
+        self.assertEqual(self.saved[0].refresh_token, 'old-synthetic-refresh')
+        self.assertNotIn('DeviceKey', self.requests[0]['body'])
+
+    async def test_concurrent_forced_refresh_is_coalesced(self):
+        self.gate = asyncio.Event()
+        tasks = [asyncio.create_task(self.provider.async_get_id_token(force_refresh=True))
+                 for _ in range(4)]
+        # Yield to all callers before allowing the HTTP response to complete.
+        await asyncio.sleep(0)
+        self.gate.set()
+        self.assertEqual(await asyncio.gather(*tasks), ['renewed-synthetic-id'] * 4)
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(len(self.saved), 1)
+
+    async def test_failed_save_retries_storage_without_reusing_rotated_token(self):
+        self.store_error = ValueError('synthetic-private-diagnostic')
+        with self.assertRaises(portal.PortalError) as raised:
+            await self.provider.async_get_id_token(force_refresh=True)
+        self.assertNotIn('synthetic-private-diagnostic', str(raised.exception))
+        self.assertEqual(len(self.requests), 1)
+        self.store_error = None
+        self.assertEqual(await self.provider.async_get_id_token(force_refresh=True), 'renewed-synthetic-id')
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(self.saved[0].refresh_token, 'rotated-synthetic-refresh')
+
+    async def test_cancelled_save_keeps_rotation_pending(self):
+        self.store_error = asyncio.CancelledError()
+        with self.assertRaises(asyncio.CancelledError):
+            await self.provider.async_get_id_token(force_refresh=True)
+        self.store_error = None
+        self.assertEqual(await self.provider.async_get_id_token(), 'renewed-synthetic-id')
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(len(self.saved), 1)
+
+    async def test_revoked_or_reused_credentials_are_cleared(self):
+        errors = ['NotAuthorizedException', 'UserNotFoundException',
+                  'TokenRevokedException', 'RefreshTokenReuseException']
+        responses = [web.json_response({'__type': 'namespace#' + name, 'message': 'synthetic-private'},
+                                       status=400) for name in errors]
+        responses += [web.Response(status=status) for status in (401, 403)]
+        for response in responses:
+            with self.subTest(status=response.status):
+                self.requests.clear()
+                self.saved.clear()
+                self.provider = self.make_provider()
+                self.responses = [response]
+                with self.assertRaises(portal.PortalAuthError):
+                    await self.provider.async_get_id_token(force_refresh=True)
+                self.assertEqual(self.saved, [None])
+                with self.assertRaises(portal.PortalAuthError):
+                    await self.provider.async_get_id_token()
+                self.assertEqual(len(self.requests), 1)
+
+    async def test_failed_clear_is_retried_without_network(self):
+        self.responses = [web.Response(status=401)]
+        self.store_error = ValueError('synthetic-private')
+        with self.assertRaises(portal.PortalError):
+            await self.provider.async_get_id_token(force_refresh=True)
+        self.store_error = None
+        with self.assertRaises(portal.PortalAuthError):
+            await self.provider.async_get_id_token()
+        self.assertEqual(self.saved, [None])
+        self.assertEqual(len(self.requests), 1)
+
+    async def test_rate_limits_transient_errors_and_redirects_do_not_retry(self):
+        responses = [web.Response(status=429), web.Response(status=500),
+                     web.Response(status=302, headers={'Location': '/must-not-follow'}),
+                     web.json_response({'__type': 'TooManyRequestsException'}, status=400),
+                     web.json_response({'__type': 'InvalidParameterException',
+                                        'message': 'synthetic-private'}, status=400)]
+        for response in responses:
+            self.provider = self.make_provider()
+            self.requests.clear()
+            self.responses = [response]
+            with self.assertRaises(portal.PortalError) as raised:
+                await self.provider.async_get_id_token(force_refresh=True)
+            self.assertNotIn('synthetic-private', str(raised.exception))
+            self.assertEqual(len(self.requests), 1)
+            self.assertEqual(await self.provider.async_get_id_token(), 'old-synthetic-id')
+            self.assertEqual(self.saved, [])
+
+    async def test_invalid_success_results_are_rejected(self):
+        responses = [web.json_response([]), web.json_response({'AuthenticationResult': []}),
+                     auth_response(IdToken=''), auth_response(RefreshToken=None),
+                     auth_response(ExpiresIn=0), auth_response(ExpiresIn=True),
+                     auth_response(ExpiresIn=float('nan')), auth_response(ExpiresIn='3600'),
+                     auth_response(TokenType='Basic'), web.Response(text='not JSON'),
+                     web.Response(text='invalid', content_type='application/x-amz-json-1.1')]
+        for response in responses:
+            self.responses = [response]
+            with self.assertRaises(portal.PortalError):
+                await self.provider.async_get_id_token(force_refresh=True)
+        self.assertEqual(self.saved, [])
+
+    async def test_auth_response_size_limit(self):
+        old_limit = portal.MAX_AUTH_RESPONSE_BYTES
+        portal.MAX_AUTH_RESPONSE_BYTES = 10
+        try:
+            with self.assertRaises(portal.PortalError):
+                await self.provider.async_get_id_token(force_refresh=True)
+        finally:
+            portal.MAX_AUTH_RESPONSE_BYTES = old_limit
+
+    async def test_memory_only_provider(self):
+        provider = portal.CognitoTokenProvider(self.session, 'syntheticPublicClient', self.tokens,
+                                               clock=lambda: self.now)
+        self.assertEqual(await provider.async_get_id_token(force_refresh=True), 'renewed-synthetic-id')
+        self.assertEqual(self.saved, [])
+
+    async def test_provider_connection_error_is_redacted(self):
+        await self.server.close()
+        with self.assertRaises(portal.PortalError) as raised:
+            await self.provider.async_get_id_token(force_refresh=True)
+        self.assertEqual(str(raised.exception), 'Portal renewal connection failed')
+
+    async def test_history_401_uses_real_provider_and_preserves_rate_limit_error(self):
+        old_origin = portal.ORIGIN
+        portal.ORIGIN = str(self.server.make_url('')).rstrip('/')
+        try:
+            client = portal.PortalClient(self.session, self.provider)
+            self.responses = [web.Response(status=401), auth_response(), web.json_response(CSV)]
+            self.assertEqual(await client.async_download_charge_logs('123', START, END), CSV)
+            self.assertEqual([r['method'] for r in self.requests], ['GET', 'POST', 'GET'])
+            self.assertEqual(self.requests[0]['headers']['Authorization'], 'Bearer old-synthetic-id')
+            self.assertEqual(self.requests[2]['headers']['Authorization'], 'Bearer renewed-synthetic-id')
+            self.responses = [web.Response(status=401), web.Response(status=429)]
+            with self.assertRaises(portal.PortalRateLimitError):
+                await client.async_download_charge_logs('123', START, END)
+        finally:
+            portal.ORIGIN = old_origin
+
+
+class TestPrivateTokens(unittest.TestCase):
+    def test_repr_hides_credentials_and_expiry(self):
+        tokens = portal.CognitoTokens('synthetic-id', 'synthetic-refresh', 1234, 'synthetic-device')
+        self.assertEqual(repr(tokens), 'CognitoTokens()')
+
+    def test_invalid_credentials_and_expiry_are_rejected(self):
+        for id_token, refresh, expiry in [('', 'synthetic-refresh', 2000),
+                                           ('synthetic-id', '', 2000),
+                                           ('synthetic-id', 'synthetic-refresh', True),
+                                           ('synthetic-id', 'synthetic-refresh', float('inf')),
+                                           ('synthetic-id\nsecret', 'synthetic-refresh', 2000),
+                                           ('\u2603', 'synthetic-refresh', 2000),
+                                           ('synthetic-id\x00secret', 'synthetic-refresh', 2000)]:
+            with self.assertRaises(ValueError):
+                portal.CognitoTokens(id_token, refresh, expiry)
 
 
 if __name__ == '__main__':

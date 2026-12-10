@@ -88,13 +88,23 @@ Manual and scheduled syncs now attempt to recover up to 90 days of saved attribu
 The development branch now contains an experimental read-only client for the
 observed ChargeLogs and hourly-history endpoints, plus in-memory parsing of the
 JSON-wrapped session CSV. It is not connected to HA setup or the daily sync.
-Cognito and its ID-token refresh call path are confirmed in the portal's public
-code; successful live renewal and an independent private sign-in flow remain
-unverified. The client requires a future renewable ID-token provider; no token
-paste field or password collection is included. Existing manual imports,
+Cognito sign-in and live ID-token renewal are now verified in the browser, with
+successful read-only history access afterward. A tested renewal provider is
+included, but the integration still needs its own private initial sign-in and
+credential-storage flow. No token-paste field or password collection is included. Existing manual imports,
 statistics IDs and ledger keys are preserved.
 
 See [the dated investigation and validation report](docs/portal-investigation.md)
 for evidence, tests, sample energy checks and blockers. To run the expanded test
 suite, first install `aiohttp>=3.11,<4` in a virtual environment. The integration
 uses aiohttp already supplied by Home Assistant; it adds no manifest requirement.
+
+
+### Renewal update (10 December 2026)
+
+The browser completed `GetTokensFromRefreshToken` with HTTP 200 after a normal
+reload, without another sign-in. The charging-history request then returned
+HTTP 200. The provider handles cached expiry, concurrent renewals, optional
+refresh-token rotation, private save retries and rejected sessions. All 49 tests
+pass locally; see the dated report for limits. The Python provider has not been
+fed live browser credentials and is not connected to HA setup or scheduled sync.
