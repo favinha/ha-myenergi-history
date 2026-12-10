@@ -21,6 +21,7 @@ from .ha_auth import async_setup_portal, async_unload_portal, async_remove_porta
 from .downloads import HistoryDownloads
 from .history import merge_downloaded_energy, remember_statistic_baselines, apply_saved_corrections, correct_cached_zeros
 from .rate_recovery import RateRecovery, missing_slots
+from .intelligent import effective_rates, recovery_plan, retained_observations
 from .portal import PortalAuthError, PortalError
 from .core import UK, read_usage, read_rates, statistics, read_sessions, reconcile, merge_rate_snapshot, missing_rate_slots
 
@@ -119,10 +120,7 @@ async def async_setup_entry(hass, entry):
                 except (ValueError, KeyError, TypeError, AttributeError):
                     _LOGGER.warning('Octopus rate attributes invalid; retaining prior rates')
             old.setdefault('manual_rates',{}).update(manual)
-            effective = dict(old['rates'])
-            if cfg.get('allow_adjusted_rates',False):
-                effective.update(old['adjusted_rates'])
-            effective.update(old['manual_rates'])
+            effective = effective_rates(old, cfg.get('allow_adjusted_rates', False))
             recovery_result = {}
             if recover_rates or (cfg.get('automatic_rate_recovery') and not event_only):
                 recovered, recovery_result = await rates_recovery.async_recover(old['energy'], effective, old.setdefault('rate_recovery',{}), now)
@@ -149,6 +147,44 @@ async def async_setup_entry(hass, entry):
 
     async def service_recover_rates(call):
         return await sync(recover_rates=True)
+
+    async def service_intelligent_rates(call):
+        if not cfg.get('confirm_hourly_average') or not cfg.get('allow_adjusted_rates'):
+            raise HomeAssistantError('Confirm hourly energy and accept estimated Intelligent adjusted rates first')
+        async with lock:
+            if sync_state['stopped']:
+                raise HomeAssistantError('Historical integration is stopping')
+            now = datetime.now(UK)
+            cutoff = datetime.combine(now.date(), time.min, UK).astimezone(timezone.utc)
+            old = copy.deepcopy(await store.async_load() or {})
+            if not old.get('energy'):
+                raise HomeAssistantError('Import historical energy before recovering discounts')
+            try:
+                observations, report = await retained_observations(hass, cfg.get('octopus_rate_entity'), old['energy'], cutoff, now)
+            except Exception:
+                raise HomeAssistantError('Retained Octopus rate history unavailable; existing data is unchanged') from None
+            pending, conflicts = recovery_plan(old, observations)
+            before = statistics(old['energy'], effective_rates(old, True), old.get('statistic_baselines'))
+            candidate = copy.deepcopy(old)
+            candidate.setdefault('intelligent_rate_evidence', {}).update(pending)
+            after = statistics(candidate['energy'], effective_rates(candidate, True), candidate.get('statistic_baselines'))
+            def total_cost(computed):
+                return sum(cost[-1]['sum'] for _, cost in computed.values()) if all(cost is not None for _, cost in computed.values()) else None
+            previous_cost, revised_cost = total_cost(before), total_cost(after)
+            apply = call.data.get('apply', False)
+            if apply and pending:
+                await store.async_save(candidate)
+                # This action never imports CSVs, downloads data or writes energy rows.
+                for serial, (_, cost) in after.items():
+                    if cost is not None:
+                        async_add_external_statistics(hass, {'statistic_id': f'{DOMAIN}:zappi_{serial}_estimated_cost', 'source': DOMAIN,
+                            'name': f'Zappi {serial} estimated_cost', 'unit_of_measurement': 'GBP', 'unit_class': None,
+                            'mean_type': StatisticMeanType.NONE, 'has_sum': True}, cost)
+            return {**report, 'conflicting_slots': report['conflicting_slots'] + conflicts,
+                    'status': 'applied' if apply and pending else 'no_change' if not pending else 'preview',
+                    'eligible_observed_slots': len(observations), 'recoverable_slots': len(pending),
+                    'applied_slots': len(pending) if apply else 0,
+                    'estimated_saving_gbp': previous_cost - revised_cost if previous_cost is not None and revised_cost is not None else None}
 
     async def service_correct_zeros(call):
         if not cfg.get('confirm_hourly_average'):
@@ -195,6 +231,9 @@ async def async_setup_entry(hass, entry):
                                  supports_response=SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, 'recover_rates', service_recover_rates,
                                  schema=vol.Schema({}), supports_response=SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, 'recover_intelligent_rates', service_intelligent_rates,
+                                 schema=vol.Schema({vol.Optional('apply', default=False): cv.boolean}),
+                                 supports_response=SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, 'correct_cached_zeros', service_correct_zeros,
                                  schema=vol.Schema({vol.Required('hours'):vol.All(cv.ensure_list,[cv.string]), vol.Optional('charger_serial'):cv.string}),
                                  supports_response=SupportsResponse.OPTIONAL)
@@ -270,6 +309,7 @@ async def async_unload_entry(hass,entry):
     hass.services.async_remove(DOMAIN,'sync')
     hass.services.async_remove(DOMAIN,'download_history')
     hass.services.async_remove(DOMAIN,'recover_rates')
+    hass.services.async_remove(DOMAIN,'recover_intelligent_rates')
     hass.services.async_remove(DOMAIN,'correct_cached_zeros')
     return True
 

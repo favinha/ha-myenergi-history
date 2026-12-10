@@ -14,6 +14,16 @@ download_history:
 recover_rates:
   name: Recover missing Octopus rates
   description: Recover bounded seven-day tariff windows using the existing Octopus import meter and its dated agreements. Preserve existing and manually supplied rates. Returns cost coverage without account identifiers.
+recover_intelligent_rates:
+  name: Recover retained Intelligent rate observations
+  description: Preview discounts explicitly observed after completed intervals on the same Octopus meter. Excludes next-day forecasts, capped rates and completed-dispatch guesses. Uses local Recorder only. Does not import energy or use charging controls.
+  fields:
+    apply:
+      name: Apply observed discounts
+      description: Save eligible lower prices and update estimated costs. Leave off to preview without changing any data. Existing energy, sessions and manual prices are preserved.
+      default: false
+      selector:
+        boolean: {}
 correct_cached_zeros:
   name: Correct selected zero readings from portal history
   description: Replace only explicitly selected zero readings with positive cached portal values, preserving a correction record across old CSV reimports. Does not change other manual values.

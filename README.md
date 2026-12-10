@@ -1,8 +1,18 @@
-# myenergi Historical Energy — v0.3.0a2 development
+# myenergi Historical Energy — v0.3.0a3 development
 
 **Development preview: opt-in automatic portal downloads, private sign-in and CSV imports.**
 Read-only historical energy and estimated costs for owned UK Zappi chargers.
 Charging controls and device API keys are unchanged.
+
+## Current follow-up: retained Intelligent discounts
+
+Version **0.3.0a3** adds preview and explicit recovery of retained post-interval
+Intelligent price observations. It excludes forecasts and completed-dispatch
+guesses, preserves energy history, and passed 151 local checks plus isolated HA
+restart/replay acceptance. See [the evidence requirements and results](docs/intelligent-discounts.md).
+The read-only live audit found no additional eligible prices; the two supported
+discounts were already applied. Live remains on 0.3.0a2 while a supplier-issued
+historical source is investigated.
 
 ## Current follow-up: charging costs and reviewed corrections
 
