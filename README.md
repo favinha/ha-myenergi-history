@@ -1,8 +1,8 @@
 # myenergi Historical Energy — v0.2.0 alpha
 
-**Development preview: manual CSV imports only.** See the v0.2.0 update below for current setup; the original prototype instructions are retained for reference.
+**Development preview: CSV imports with optional private portal sign-in.** See the v0.2.0 update below for current setup; the original prototype instructions are retained for reference.
 
-Read-only, local CSV importer for Zappi. Does not call the charger or Octopus and does not log into the myenergi portal. This is a development prototype, not a production-ready release. Home Assistant runtime and Recorder compatibility have not been tested on a live installation.
+Read-only, local CSV importer for Zappi. Does not call charger controls or Octopus controls. The development branch adds optional private portal sign-in; see the latest section below. This is a development prototype, not a production-ready release. Home Assistant runtime and Recorder compatibility have not been tested on a live installation.
 
 ## Installation (manual)
 
@@ -108,3 +108,20 @@ HTTP 200. The provider handles cached expiry, concurrent renewals, optional
 refresh-token rotation, private save retries and rejected sessions. All 49 tests
 pass locally; see the dated report for limits. The Python provider has not been
 fed live browser credentials and is not connected to HA setup or scheduled sync.
+
+
+## Private Home Assistant sign-in development (10 December 2026)
+
+Optional portal sign-in is now available in the configuration flow, including
+SMS/authenticator codes, same-account reauthentication, connection options and
+credential removal. The password is used once and is not saved. Renewable
+credentials are held in a separate local file with restricted permissions;
+the file is not encrypted. Initial sign-in verifies the ID token's signature,
+issuer, audience and expiry. Existing import settings and statistics are retained.
+
+CSV-only configuration remains the default. Connecting prepares the client but
+does not yet enable automatic remote downloads. This branch has not been installed
+on the working HA instance or authenticated with the owner's real credentials.
+Earlier notes saying the HA sign-in/provider connection is missing are historical;
+[the current authentication report](docs/private-authentication.md) records the
+implementation, 90 local checks, compatibility versions and remaining limits.

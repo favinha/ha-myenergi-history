@@ -12,6 +12,8 @@ from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.components.recorder.statistics import async_add_external_statistics
 from homeassistant.components.recorder.models import StatisticMeanType
+from .credentials import REF
+from .ha_auth import async_setup_portal, async_unload_portal, async_remove_portal
 from .core import UK, read_usage, read_rates, statistics, read_sessions, reconcile, merge_rate_snapshot, missing_rate_slots
 
 DOMAIN = 'myenergi_history'
@@ -24,7 +26,8 @@ async def async_setup(hass, config):
     return True
 
 async def async_setup_entry(hass, entry):
-    cfg = entry.options or entry.data
+    cfg = {**entry.data, **entry.options}
+    await async_setup_portal(hass, entry, cfg.get(REF))
     folder = Path(hass.config.path('myenergi_history'))
     store = Store(hass, 1, DOMAIN)
     lock = asyncio.Lock()
@@ -133,12 +136,12 @@ async def async_setup_entry(hass, entry):
                 _LOGGER.error('Octopus event-triggered historical sync failed; check input files and logs')
         entry.async_on_unload(async_track_state_change_event(hass, [entity], rate_updated))
     entry.async_on_unload(async_track_utc_time_change(hass,hourly,minute=0,second=0))
-    entry.async_on_unload(entry.add_update_listener(_reload))
     return True
-
-async def _reload(hass,entry):
-    await hass.config_entries.async_reload(entry.entry_id)
 
 async def async_unload_entry(hass,entry):
+    await async_unload_portal(hass, entry)
     hass.services.async_remove(DOMAIN,'sync')
     return True
+
+async def async_remove_entry(hass, entry):
+    await async_remove_portal(hass, entry)

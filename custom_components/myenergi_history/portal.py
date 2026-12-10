@@ -121,6 +121,13 @@ class CognitoTokenProvider:
         await self._store()
         raise PortalAuthError("Private portal sign-in required")
 
+    async def async_forget(self):
+        """Drop this runtime's credentials without removing persisted sign-in."""
+        async with self._lock:
+            self._tokens = None
+            self._generation += 1
+            self._needs_store = False
+
     async def async_get_id_token(self, *, force_refresh=False):
         observed_generation = self._generation
         async with self._lock:

@@ -206,3 +206,13 @@ The private browser session was used only by the portal itself. No real tokens
 were supplied to these tests or the Python provider. Existing HA setup, storage
 keys, statistics and charging controls remain unchanged. The production
 integration still imports local files only; automated portal sync is pending.
+
+
+## Private initial sign-in follow-up — 10 December 2026
+
+The HA configuration, private credential storage and runtime lifecycle are now
+implemented in development. These supersede the earlier missing-initial-flow
+status above. See [the separate authentication report](private-authentication.md)
+for the exact behavior, isolated tests and limitations. No new real-account
+login or live HA deployment was performed; remote historical ingestion and
+scheduled sync remain unfinished.

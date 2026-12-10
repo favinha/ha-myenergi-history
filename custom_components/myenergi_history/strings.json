@@ -3,16 +3,42 @@
     "step": {
       "user": {
         "title": "Historical energy",
-        "description": "Import CSV exports and optionally read Octopus rates. Confirm the hourly CSV interpretation before importing.",
+        "description": "Import CSV exports and optionally read Octopus rates. Portal sign-in is optional and does not enable automatic downloads yet.",
         "data": {
           "confirm_hourly_average": "Confirm hourly average kW and interval start timestamps",
           "octopus_rate_entity": "Octopus previous day rates event (optional)",
-          "allow_adjusted_rates": "Accept estimated Intelligent adjusted rates"
+          "allow_adjusted_rates": "Accept estimated Intelligent adjusted rates",
+          "connect_portal": "Connect myenergi portal (optional)"
+        }
+      },
+      "portal_login": {
+        "title": "Sign in to myenergi",
+        "description": "Use your myenergi email and password. Your password is used once and is not saved. The renewable session is stored locally in a file with restricted access, without encryption. Google, Apple and Facebook sign-in are not supported here.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      },
+      "portal_mfa": {
+        "title": "Verify your sign-in",
+        "description": "Enter the six-digit code from your SMS or authenticator. The code is not saved.",
+        "data": {
+          "code": "Verification code"
         }
       }
     },
     "abort": {
-      "already_configured": "Historical energy is already configured"
+      "already_configured": "Historical energy is already configured",
+      "reauth_successful": "Signed in again successfully"
+    },
+    "error": {
+      "invalid_auth": "Sign-in failed or expired. Please enter your details again.",
+      "invalid_code": "The verification code is invalid. Try again.",
+      "cannot_connect": "Unable to connect to myenergi. Try again later.",
+      "rate_limited": "Too many sign-in attempts. Wait before trying again.",
+      "unsupported_auth": "This account needs a sign-in method or security setup that is not supported here. Complete setup in the official myenergi portal.",
+      "storage_error": "Unable to save or remove the private session. Check Home Assistant storage access. CSV imports remain available.",
+      "wrong_account": "Sign in to the same myenergi account as this connection. To change accounts, disconnect it first."
     }
   },
   "options": {
@@ -22,8 +48,46 @@
         "data": {
           "confirm_hourly_average": "Confirm hourly average kW and interval start timestamps",
           "octopus_rate_entity": "Octopus previous day rates event (optional)",
-          "allow_adjusted_rates": "Accept estimated Intelligent adjusted rates"
+          "allow_adjusted_rates": "Accept estimated Intelligent adjusted rates",
+          "portal_action": "Portal connection"
+        },
+        "description": "Keep, connect/reconnect, or disconnect the optional portal session. Disconnecting removes its saved credentials and keeps imported energy statistics."
+      },
+      "portal_login": {
+        "title": "Sign in to myenergi",
+        "description": "Use your myenergi email and password. Your password is used once and is not saved. The renewable session is stored locally in a file with restricted access, without encryption. Google, Apple and Facebook sign-in are not supported here.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
         }
+      },
+      "portal_mfa": {
+        "title": "Verify your sign-in",
+        "description": "Enter the six-digit code from your SMS or authenticator. The code is not saved.",
+        "data": {
+          "code": "Verification code"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Sign-in failed or expired. Please enter your details again.",
+      "invalid_code": "The verification code is invalid. Try again.",
+      "cannot_connect": "Unable to connect to myenergi. Try again later.",
+      "rate_limited": "Too many sign-in attempts. Wait before trying again.",
+      "unsupported_auth": "This account needs a sign-in method or security setup that is not supported here. Complete setup in the official myenergi portal.",
+      "storage_error": "Unable to save or remove the private session. Check Home Assistant storage access. CSV imports remain available.",
+      "wrong_account": "Sign in to the same myenergi account as this connection. To change accounts, disconnect it first."
+    },
+    "abort": {
+      "reauth_successful": "Signed in again successfully"
+    }
+  },
+  "selector": {
+    "portal_action": {
+      "options": {
+        "keep": "Keep current connection",
+        "connect": "Connect or sign in again",
+        "disconnect": "Disconnect and remove saved session"
       }
     }
   }

@@ -1,0 +1,28 @@
+"""Real HA flow manager and real token files, with no Recorder or network setup."""
+from unittest.mock import AsyncMock, patch
+import pytest
+from homeassistant.helpers.storage import Store
+
+# Capture before the HA harness replaces general storage with an in-memory fake.
+_REAL_WRITE = Store._async_write_data
+_REAL_REMOVE = Store.async_remove
+_REAL_LOAD = Store._async_load
+
+class DiskStore(Store):
+    _async_write_data = _REAL_WRITE
+    async_remove = _REAL_REMOVE
+    _async_load = _REAL_LOAD
+
+@pytest.fixture
+def hass_config_dir(tmp_path):
+    return str(tmp_path)
+
+@pytest.fixture(autouse=True)
+def custom_integration(enable_custom_integrations, hass_storage):
+    with patch('homeassistant.setup._async_process_dependencies', new_callable=AsyncMock, return_value=[]), patch('custom_components.myenergi_history.credentials.Store', DiskStore):
+        yield
+
+@pytest.fixture
+def no_setup():
+    with patch('homeassistant.config_entries.ConfigEntries.async_setup', new_callable=AsyncMock, return_value=True):
+        yield

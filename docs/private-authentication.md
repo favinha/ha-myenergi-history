@@ -1,0 +1,158 @@
+# Private Home Assistant sign-in and storage — 10 December 2026
+
+This is development on `v0.3/octopus-rate-recovery`. No live Home Assistant
+installation was accessed or updated, and no real sign-in details were entered
+into this implementation. Main, existing external statistic IDs, the energy
+ledger, charging controls and device API keys remain unchanged.
+
+## User flow
+
+- New configuration defaults to CSV imports without portal authentication. The
+  optional **Connect myenergi portal** checkbox opens a separate sign-in form.
+- Existing entries offer **Keep current connection**, **Connect or sign in
+  again**, or **Disconnect and remove saved session** under configuration.
+- The password field is masked and has no submitted-value default on errors.
+  Passwords are used only in the sign-in worker, never in config-entry data,
+  options, token files, logs or diagnostics. Python cannot guarantee erasure of
+  immutable strings from process memory.
+- SMS and authenticator/TOTP challenges get a separate code form. Only the
+  short-lived challenge session and canonical username remain in flow memory;
+  neither password nor one-time code is retained across steps. Local challenges
+  expire after three minutes, or earlier if Cognito rejects them.
+- Reauthentication updates the same entry and checks the authenticated account
+  against its privately stored subject. A different account is rejected. An
+  explicit disconnect clears the binding and permits a subsequent new connection.
+- Disconnect and entry removal remove the saved portal session, not imported
+  statistics or CSVs. Unload/reload drops runtime credentials and detaches the
+  dedicated HTTP session from Home Assistant's managed connector. It keeps the
+  persisted session for the next setup. It does not sign out other devices or
+  revoke the account's other sessions.
+
+Connecting prepares the authenticated client. Automatic history downloads,
+device discovery, backfill and ingestion are still not wired into the sync action.
+The existing sync continues to read local CSVs and optional Octopus rates only.
+
+## Authentication implementation
+
+`auth.py` uses the SRP cryptographic helpers from pinned `pycognito==2024.5.1`,
+with boto3 calls in Home Assistant's executor. It orchestrates `InitiateAuth` and
+`PASSWORD_VERIFIER` itself so Cognito's returned Session is forwarded unchanged.
+The library's password reference is cleared before returning a subsequent MFA
+challenge. A dedicated unsigned Cognito client has bounded timeouts, one attempt,
+a fixed HTTPS endpoint and explicit non-IAM placeholders; it does not discover
+or transmit local AWS/IAM credentials.
+
+The service-wide user-pool/client IDs come from the previously observed public
+myenergi application bundle. They are not user account IDs or secrets. No real
+account, charger, hub or meter identifiers are committed. Successful ID tokens
+are checked with Cognito's HTTPS signing-key endpoint: RSA signature, issuer,
+audience, expiry, subject and ID-token purpose must match before storage. The
+expiry retained locally is bounded by both token claims and `ExpiresIn`.
+
+Unconfirmed new-device metadata is not activated, registered or remembered.
+Google/Apple/Facebook OAuth, device-SRP authentication, MFA enrollment, custom
+challenges, password changes and account recovery are not implemented. Unsupported
+security steps fail closed and refer the user to the official portal. No security
+setting is disabled to make sign-in work.
+
+## Credential storage
+
+`credentials.py` keeps the account subject, ID token, refresh token, expiry and
+optional previously confirmed device key in `.storage/myenergi_history.auth.<id>`.
+The ID in the filename/config-entry reference is random and contains no account
+information. Config entries/options contain this opaque reference and ordinary
+import settings, not password or token values. Username is not separately saved;
+ID tokens can themselves contain personal claims.
+
+The file uses `Store(private=True, atomic_writes=True)`, with mode 0600 on supported
+POSIX systems. This restricts file access; it **does not encrypt credentials**.
+The file and any backups containing it must be protected as Home Assistant
+credentials. No additional encryption-key or password storage is introduced.
+
+Released Home Assistant versions can log and swallow write failures. Every save
+therefore reads the actual on-disk envelope back and compares it to the expected
+payload, without logging the data. One integration-owned lock serializes saves,
+loads and removal. A cancelled write is allowed to finish before cleanup/removal
+can acquire the lock, preventing a late executor write from recreating a removed
+file. A retired connection rejects subsequent stale save callbacks.
+
+The renewal provider saves a rotated session before returning the new ID token.
+Failed/cancelled saves keep the rotation pending in memory for a save retry. On
+revocation the token fields are cleared, retaining only the private account
+binding needed for same-account reauthentication. An optional portal-storage
+problem does not prevent existing CSV/statistics imports. Missing token data
+starts private reauthentication; unreadable storage produces a redacted warning
+and can be managed through connection options.
+
+Credential-file writes and Home Assistant entry-reference updates are separate
+operations, not a database transaction. Normal failures clean up the newly
+created file. A hard process crash in that narrow handoff can leave an unused
+private file; automatic orphan-file scavenging and crash recovery are not
+implemented. Reconnecting after lost/unreadable account-binding data can require
+an explicit disconnect first. These limits must be considered before release.
+
+## Tests and compatibility
+
+All external authentication/renewal traffic in the new tests is synthetic or
+mocked. No real username, password, code, JWT or refresh token was supplied by the
+owner. Existing browser renewal verification remains recorded separately in
+[the portal investigation](portal-investigation.md).
+
+| Check | Local result |
+| --- | --- |
+| Existing parser/history client suite | 49 passed |
+| HA flow, SRP/JWT, storage and lifecycle suite | 40 passed |
+| Current HA storage/lifecycle smoke test | 1 passed |
+| Compilation and whitespace validation | Passed |
+
+The flow suite uses `pytest-homeassistant-custom-component==0.13.375`, which
+currently pins **Home Assistant 2026.10.4**, on Python 3.14.6. It uses the real
+flow manager, real temporary private storage and synthetic credentials. Recorder
+setup is bypassed for flow tests, and initial entry setup is mocked where only
+forms are under test. A separate integration setup test runs CSV sync with
+corrupt optional credentials and checks the existing external statistic ID.
+The suite also covers same-account reauthentication, one reload, disconnect,
+failed disk writes, cancellation, restart/renewal persistence and credential
+removal without ledger deletion.
+
+A separate test runs against **Home Assistant 2026.12.1**, also on Python 3.14.6,
+using real private files, current schemas/session helpers and runtime detach.
+It substitutes an offline DNS resolver because a minimal HomeAssistant object
+has not bootstrapped network/zeroconf. It makes no external requests. This is a
+storage/lifecycle smoke test, not the full flow suite or a UI/production test.
+
+The SRP tests exercise the library's real crypto helpers; JWT tests use generated
+RSA keys and signed synthetic tokens, including wrong signatures/issuer/audience,
+expiry and token-purpose failures. The upstream SRP library emits a non-failing
+`datetime.utcnow()` deprecation warning on Python 3.14. Its published classifiers
+only list support through Python 3.12; the checked paths work in these local
+Python 3.14 tests, but upstream does not claim comprehensive newer-Python support.
+
+CI now has separate existing-unit, HA-flow, and current-HA storage jobs. Run:
+
+```sh
+python -m unittest discover -s tests -v
+# In a separate Python 3.14.6 virtual environment:
+python -m pip install -r requirements-ha-test.txt
+python -m pytest tests_ha -q
+# In another separate Python 3.14.6 environment:
+python -m pip install 'homeassistant==2026.12.1' 'pycognito==2024.5.1'
+python -m unittest discover -s tests_latest -v
+```
+
+Still required before installation/release: privately test the new form against
+an actual account on a separate HA instance; verify that account's MFA/device
+requirements, token rotation and restart behavior; review backup handling; and
+finish the history adapter's data validation and scheduling. No release,
+installation or live-data write is implied by these results.
+
+## Primary implementation references
+
+- [Home Assistant config flows and reauthentication](https://contributors.home-assistant.io/core/integrations/reauth-reconfigure/)
+- [HA 2026.10.4 flow/reload APIs](https://github.com/home-assistant/core/blob/2026.10.4/homeassistant/config_entries.py)
+- [HA 2026.12.1 private Store and write-error behavior](https://github.com/home-assistant/core/blob/2026.12.1/homeassistant/helpers/storage.py)
+- [HA atomic file writer](https://github.com/home-assistant/core/blob/2026.12.1/homeassistant/util/file.py)
+- [HA current client-session ownership](https://github.com/home-assistant/core/blob/2026.12.1/homeassistant/helpers/aiohttp_client.py)
+- [pycognito release metadata](https://pypi.org/project/pycognito/2024.5.1/), [SRP helpers](https://github.com/pvizeli/pycognito/blob/master/pycognito/aws_srp.py)
+- [AWS challenge/session continuation](https://docs.aws.amazon.com/boto3/latest/reference/services/cognito-idp/client/respond_to_auth_challenge.html)
+- [AWS device-confirmation requirements](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-device-tracking.html)
