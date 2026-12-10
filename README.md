@@ -10,7 +10,10 @@ Version **0.3.0a2** adds recovery of missing historic Octopus tariff rates throu
 the existing connection and explicit, durable corrections for selected manual
 zeros. See [the recovery, correction and cost-display guide](docs/charging-costs.md).
 The changes passed 141 local checks and isolated HA restart/replay acceptance.
-Live recovery and display evidence will be recorded after deployment.
+The tested build is deployed on live HA 2026.12.1 after an encrypted backup.
+Real Octopus recovery completed with no missing charging-rate slots; the selected
+zero corrections, statistic preservation and separate charging-cost dashboard
+were verified. See the guide for the dated deployment evidence and limitations.
 
 ## Current setup: automatic history (10 December 2026)
 

@@ -99,7 +99,44 @@ synthetic prices are removed before leaving the isolated instance running.
 
 This evidence proves the HA integration path and persistence with known prices;
 it does not claim that synthetic fixture prices are the real account tariff.
-Real live tariff recovery and display results are documented after deployment.
+The following section records real live tariff recovery and display evidence.
+
+## Live deployment verification — 10 December 2026
+
+The owner authorized deployment after the isolated acceptance. A fresh encrypted
+Home Assistant settings/history backup completed first. A separate private ledger,
+statistics and source rollback snapshot was retained on that installation. No
+credentials or account identifiers were copied into this repository.
+
+Build `50612123d125280c2f4d1a8fef8ba5c13a71b936` passed all three CI jobs before
+deployment. All 14 deployed source files matched their tested hashes. The source
+update left the ledger digest and every existing statistics row unchanged; HA's
+configuration check passed and HA 2026.12.1 restarted successfully on 0.3.0a2.
+
+Real recovery through the existing Octopus Energy 19.3.0 client completed in
+bounded batches, reaching zero missing charging-rate slots and publishing the
+estimated-cost series. Previously captured standard and adjusted prices and
+manual-rate precedence were retained. Automatic rate recovery is enabled.
+
+The explicitly selected zero corrections were the only hourly energy changes.
+All original statistic identities and timestamps and session records were
+retained. Recorder energy and cost series matched recomputation from the saved
+ledger. Repeating the correction recovered no additional rates, corrected zero
+additional hours, and retained the same data and cumulative sums.
+
+The grid connection now uses the Octopus external historical consumption and
+matching historical cost statistics. Its checked day no longer showed the former
+over-reported-consumption warning. Solar, battery, export and live-power mappings
+were retained. A separate UI-managed charging-history dashboard displays yesterday
+and selectable-date energy and estimated costs, plus daily charts. Checked values
+matched the ledger; EV estimates were not added to household grid costs.
+
+This real-account evidence validates recovery and display, not bill accuracy or
+historical Intelligent dispatch eligibility. Missing whole-meter consumption days
+in the upstream Octopus statistics are a separate limitation; tariff recovery does
+not manufacture meter readings. Existing unrelated manual rounding differences
+were left unchanged. No charging controls were used. Full account-specific totals
+and backup references remain in the owner's private local deployment report.
 
 ## Primary references
 
