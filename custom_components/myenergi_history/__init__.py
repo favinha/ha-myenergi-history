@@ -8,16 +8,23 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
+from homeassistant.core import SupportsResponse, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.components.recorder.statistics import async_add_external_statistics
 from homeassistant.components.recorder.models import StatisticMeanType
 from .credentials import REF
 from .ha_auth import async_setup_portal, async_unload_portal, async_remove_portal
+from .downloads import HistoryDownloads
+from .history import merge_downloaded_energy, remember_statistic_baselines
+from .portal import PortalAuthError, PortalError
 from .core import UK, read_usage, read_rates, statistics, read_sessions, reconcile, merge_rate_snapshot, missing_rate_slots
 
 DOMAIN = 'myenergi_history'
 _LOGGER = logging.getLogger(__name__)
+_SYNC_RUNTIME = 'myenergi_history.sync_runtime'
 CONFIG_SCHEMA = vol.Schema({DOMAIN: vol.Schema({vol.Required('confirm_hourly_average'): cv.boolean, vol.Optional('hour', default=8):vol.All(vol.Coerce(int),vol.Range(min=0,max=23)),vol.Optional('minute',default=0):vol.All(vol.Coerce(int),vol.Range(min=0,max=59))})}, extra=vol.ALLOW_EXTRA)
 
 async def async_setup(hass, config):
@@ -28,15 +35,18 @@ async def async_setup(hass, config):
 async def async_setup_entry(hass, entry):
     cfg = {**entry.data, **entry.options}
     await async_setup_portal(hass, entry, cfg.get(REF))
+    portal = hass.data.get('myenergi_history.portal_runtime', {}).get(entry.entry_id)
+    downloads = HistoryDownloads(hass, portal)
     folder = Path(hass.config.path('myenergi_history'))
     store = Store(hass, 1, DOMAIN)
     lock = asyncio.Lock()
+    sync_state = {'downloads': downloads, 'lock': lock, 'stopped': False}
 
     def read_files(cutoff, now):
         folder.mkdir(exist_ok=True)
         data, sessions = {}, {}
         for path in sorted(folder.glob('myenergi-graph-energy-usage-*.csv'), key=lambda p:(p.stat().st_mtime,p.name)):
-            data.update(read_usage(path, cutoff))
+            data.update(read_usage(path, cutoff, timestamp_zone=cfg.get('usage_csv_timezone', 'Europe/London')))
         for path in sorted(folder.glob('myenergi-charging-sessions-*.csv'), key=lambda p:(p.stat().st_mtime,p.name)):
             sessions.update(read_sessions(path, now))
         rates_path = folder / 'rates.csv'
@@ -47,17 +57,26 @@ async def async_setup_entry(hass, entry):
             _LOGGER.warning('Import disabled until hourly-average interpretation is confirmed')
             return
         async with lock:
+            if sync_state['stopped']:
+                return
             now = datetime.now(UK)
             cutoff = datetime.combine(now.date(),time.min,UK).astimezone(timezone.utc)
             data, sessions, manual = await hass.async_add_executor_job(read_files,cutoff,now)
             old = await store.async_load() or {'energy':{},'rates':{}}
-            old['energy'].update(data)
+            remember_statistic_baselines(old, data)
+            try:
+                remote, remote_sessions = await downloads.async_cached()
+            except PortalError:
+                remote, remote_sessions = {}, {}
+                _LOGGER.warning('Downloaded history unavailable; retaining previous data and CSV imports')
+            merge_downloaded_energy(old, remote, data)
             # Legacy v0.1 rates were exclusively manually supplied.
             if 'manual_rates' not in old:
                 old['manual_rates'] = old.pop('rates', {})
             old.setdefault('rates', {})
             old.setdefault('adjusted_rates', {})
-            old.setdefault('sessions',{}).update(sessions)
+            old.setdefault('sessions',{}).update(remote_sessions)
+            old['sessions'].update(sessions)
             entity = cfg.get('octopus_rate_entity')
             if entity:
                 # Recover only retained Recorder event attributes. Older history
@@ -97,7 +116,7 @@ async def async_setup_entry(hass, entry):
             missing = missing_rate_slots(old['energy'], effective)
             _LOGGER.info('Historical energy sync: %d hourly records, %d sessions, %d effective tariff slots, %d missing charging tariff slots',
                          len(old['energy']), len(old['sessions']), len(effective), missing)
-            computed = statistics(old['energy'],effective)
+            computed = statistics(old['energy'],effective,old.get('statistic_baselines'))
             await store.async_save(old)
             for serial,(energy,cost) in computed.items():
                 for suffix,unit,unit_class,rows in [('energy','kWh','energy',energy),('estimated_cost','GBP',None,cost)]:
@@ -106,20 +125,50 @@ async def async_setup_entry(hass, entry):
                         continue
                     async_add_external_statistics(hass,{'statistic_id':f'{DOMAIN}:zappi_{serial}_{suffix}','source':DOMAIN,'name':f'Zappi {serial} {suffix}','unit_of_measurement':unit,'unit_class':unit_class,'mean_type':StatisticMeanType.NONE,'has_sum':True},rows)
 
+    async def download_and_sync(*, full_backfill=False):
+        if not cfg.get('confirm_hourly_average'):
+            raise HomeAssistantError('Confirm the hourly energy interpretation before downloading history')
+        failure = None
+        try:
+            result = await downloads.async_pull(datetime.now(UK), full_backfill=full_backfill)
+            if result.get('gap_observations'):
+                _LOGGER.warning('Downloaded history has %d missing-hour or ambiguous-session observations; values were not filled', result['gap_observations'])
+        except PortalError as error:
+            failure = error
+            if isinstance(error, PortalAuthError):
+                entry.async_start_reauth(hass)
+            _LOGGER.warning('Portal download stopped; previous history and CSV imports remain available')
+        await sync()
+        if failure is not None:
+            raise HomeAssistantError(str(failure)) from None
+        return result
+
+    async def service_download(call):
+        return await download_and_sync(full_backfill=call.data.get('full_backfill', False))
+
+    async def service_sync(call):
+        if cfg.get('automatic_downloads'):
+            await download_and_sync()
+        else:
+            await sync()
+
     async def scheduled(now):
         try:
-            await sync()
+            await service_sync(None)
         except Exception:
-            _LOGGER.error('Historical energy import failed; check input CSV schemas and logs')
+            _LOGGER.error('Historical energy sync stopped; previous data remains available')
 
-    hass.services.async_register(DOMAIN,'sync',sync,schema=vol.Schema({}))
+    hass.services.async_register(DOMAIN,'sync',service_sync,schema=vol.Schema({}))
+    hass.services.async_register(DOMAIN, 'download_history', service_download,
+                                 schema=vol.Schema({vol.Optional('full_backfill', default=False): cv.boolean}),
+                                 supports_response=SupportsResponse.OPTIONAL)
     # HA time-change helper uses HA local time, so use a UTC hourly callback and
     # check the UK wall clock independently of HA's configured zone and DST.
     async def hourly(now):
         local = now.astimezone(UK)
         if local.hour == 8 and local.minute == 0:
             await scheduled(now)
-    from homeassistant.helpers.event import async_track_utc_time_change, async_track_state_change_event
+    from homeassistant.helpers.event import async_track_utc_time_change, async_track_state_change_event, async_track_time_interval
     entity = cfg.get('octopus_rate_entity')
     if entity:
         async def rate_updated(event):
@@ -136,11 +185,50 @@ async def async_setup_entry(hass, entry):
                 _LOGGER.error('Octopus event-triggered historical sync failed; check input files and logs')
         entry.async_on_unload(async_track_state_change_event(hass, [entity], rate_updated))
     entry.async_on_unload(async_track_utc_time_change(hass,hourly,minute=0,second=0))
+    async def recover(now, *, pending_only=True):
+        try:
+            if await downloads.async_due(now, pending_only=pending_only):
+                await download_and_sync()
+        except Exception:
+            _LOGGER.warning('Portal history recovery deferred; previous data remains available')
+
+    if cfg.get('automatic_downloads'):
+        entry.async_on_unload(async_track_time_interval(hass, recover, timedelta(minutes=15)))
+        remove_started = None
+
+        @callback
+        def started(_=None):
+            nonlocal remove_started
+            remove_started = None  # The one-shot listener has already removed itself.
+            entry.async_create_background_task(hass, recover(datetime.now(UK), pending_only=False),
+                                                'Download myenergi historical data')
+
+        @callback
+        def cancel_startup():
+            nonlocal remove_started
+            if remove_started is not None:
+                remove_started()
+                remove_started = None
+
+        if hass.is_running:
+            started()
+        else:
+            remove_started = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, started)
+            entry.async_on_unload(cancel_startup)
+    sync_state['sync'] = sync
+    hass.data.setdefault(_SYNC_RUNTIME, {})[entry.entry_id] = sync_state
     return True
 
 async def async_unload_entry(hass,entry):
+    runtime = hass.data.get(_SYNC_RUNTIME, {}).pop(entry.entry_id, None)
+    if runtime:
+        runtime['stopped'] = True
+        await runtime['downloads'].async_close()
+        async with runtime['lock']:
+            pass
     await async_unload_portal(hass, entry)
     hass.services.async_remove(DOMAIN,'sync')
+    hass.services.async_remove(DOMAIN,'download_history')
     return True
 
 async def async_remove_entry(hass, entry):

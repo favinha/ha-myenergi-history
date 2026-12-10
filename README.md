@@ -1,8 +1,34 @@
-# myenergi Historical Energy — v0.2.0 alpha
+# myenergi Historical Energy — v0.3.0a1 development
 
-**Development preview: CSV imports with optional private portal sign-in.** See the v0.2.0 update below for current setup; the original prototype instructions are retained for reference.
+**Development preview: opt-in automatic portal downloads, private sign-in and CSV imports.**
+Read-only historical energy and estimated costs for owned UK Zappi chargers.
+Charging controls and device API keys are unchanged.
 
-Read-only, local CSV importer for Zappi. Does not call charger controls or Octopus controls. The development branch adds optional private portal sign-in; see the latest section below. This is a development prototype, not a production-ready release. Live setup and existing-statistics preservation have now been checked after a backed-up development-branch update; see the current authentication report for the limited scope.
+## Current setup: automatic history (10 December 2026)
+
+On `v0.3/octopus-rate-recovery`, version **0.3.0a1** adds an initial 90-day
+backfill, seven-day overlap, durable restart checkpoints and an 08:00 UK daily
+schedule. Automatic downloads are off by default. Enable them in the integration's
+configuration after confirming the hourly interpretation and connecting privately.
+CSV imports remain available, with existing manual values taking precedence.
+
+Read [the automatic-download guide and test results](docs/automatic-history.md)
+before installing. The complete real-account backfill, restart recovery and
+idempotent overlap were tested on isolated Home Assistant 2026.12.1. **The live
+instance has not received this automatic-download build.** Back up settings and
+Recorder before a later deployment; retain the existing statistic IDs.
+
+The suite has 125 checks: 65 parser/transport tests, 58 Home Assistant fixture
+tests and two latest-version storage/lifecycle checks. Costs remain estimates
+and require complete historical rates; gaps are reported rather than filled.
+This is a development alpha, not a production release. HACS/hassfest validation,
+physical three-phase validation and long-term portal compatibility are pending.
+
+## Earlier versions and investigation notes
+
+The dated sections below retain the implementation history. Their missing-feature
+and test-status statements describe those older snapshots; the current guide
+above supersedes them.
 
 ## Installation (manual)
 

@@ -1,3 +1,13 @@
 sync:
   name: Synchronise historical Zappi energy
-  description: Import usage and charging-session CSV files, read configured Octopus rates, reconcile sessions and queue historical statistics.
+  description: Import CSV files and cached history, read Octopus rates and update historical statistics. Also fetch a bounded history batch when automatic downloads are enabled.
+download_history:
+  name: Download myenergi history
+  description: Fetch up to seven UTC days using the saved portal session, then import validated history. Initial coverage is 90 UK dates; later runs overlap seven dates. Can return progress and gap counts. Requires hourly energy confirmation.
+  fields:
+    full_backfill:
+      name: Start a full backfill
+      description: Restart the 90-day download plan while retaining all existing downloaded data and statistics.
+      default: false
+      selector:
+        boolean: {}

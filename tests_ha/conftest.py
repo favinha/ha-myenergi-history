@@ -19,7 +19,7 @@ def hass_config_dir(tmp_path):
 
 @pytest.fixture(autouse=True)
 def custom_integration(enable_custom_integrations, hass_storage):
-    with patch('homeassistant.setup._async_process_dependencies', new_callable=AsyncMock, return_value=[]), patch('custom_components.myenergi_history.credentials.Store', DiskStore):
+    with patch('homeassistant.setup._async_process_dependencies', new_callable=AsyncMock, return_value=[]), patch('custom_components.myenergi_history.credentials.Store', DiskStore), patch('custom_components.myenergi_history.downloads.Store', DiskStore):
         yield
 
 @pytest.fixture

@@ -15,6 +15,7 @@ _RUNTIME = "myenergi_history.portal_runtime"
 class PortalRuntime:
     def __init__(self, hass, entry, subject, tokens, store):
         self.hass, self.entry = hass, entry
+        self.subject = subject  # Private cache binding; never a diagnostic value.
         self.session = async_create_clientsession(hass, auto_cleanup=False,
                                                    cookie_jar=DummyCookieJar(), trust_env=False)
 

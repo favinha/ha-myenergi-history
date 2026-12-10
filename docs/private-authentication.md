@@ -1,5 +1,11 @@
 # Private Home Assistant sign-in and storage — 10 December 2026
 
+**Current follow-up:** the development branch now has opt-in automatic downloads,
+owned-device discovery, restartable backfill and validated hourly ingestion.
+See [automatic history and isolated acceptance results](automatic-history.md).
+The earlier missing-feature statements below describe dated snapshots. The live
+instance retains the preceding authentication-only build.
+
 This is development on `v0.3/octopus-rate-recovery`. The owner privately signed
 in through the new form on an isolated Home Assistant 2026.12.1 instance. Two real renewals across separate process starts passed,
 including persistence of the first renewed session. The tested source snapshot

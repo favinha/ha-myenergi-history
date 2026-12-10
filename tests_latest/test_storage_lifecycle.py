@@ -49,3 +49,27 @@ class CurrentHaStorage(unittest.IsolatedAsyncioTestCase):
 
 if __name__=='__main__':
     unittest.main()
+
+class CurrentHaStartup(unittest.IsolatedAsyncioTestCase):
+    async def test_fired_startup_listener_can_unload_without_removing_twice(self):
+        import logging
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+        import custom_components.myenergi_history as integration
+        with tempfile.TemporaryDirectory() as folder:
+            hass=HomeAssistant(folder)
+            cleanup=[]
+            entry=SimpleNamespace(entry_id='synthetic-entry',data={'confirm_hourly_average':True,'automatic_downloads':True},options={},async_on_unload=cleanup.append)
+            entry.async_create_background_task=lambda h,coro,name:h.async_create_background_task(coro,name)
+            downloads=SimpleNamespace(async_due=AsyncMock(return_value=False),async_close=AsyncMock())
+            try:
+                with patch.object(integration,'HistoryDownloads',return_value=downloads),patch('homeassistant.helpers.event.async_track_time_interval',return_value=lambda:None),patch('homeassistant.helpers.event.async_track_utc_time_change',return_value=lambda:None):
+                    await integration.async_setup_entry(hass,entry)
+                    with self.assertNoLogs('homeassistant.core',logging.ERROR):
+                        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+                        await hass.async_block_till_done(wait_background_tasks=True)
+                        self.assertEqual(downloads.async_due.await_count,1)
+                        await integration.async_unload_entry(hass,entry)
+                        for cancel in cleanup:cancel()
+            finally:await hass.async_stop(force=True)

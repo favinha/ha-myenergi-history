@@ -3,12 +3,14 @@
     "step": {
       "user": {
         "title": "Historical energy",
-        "description": "Import CSV exports and optionally read Octopus rates. Portal sign-in is optional and does not enable automatic downloads yet.",
+        "description": "Import CSV exports, optionally connect the portal, and enable automatic downloads. Downloads run in bounded batches with restart recovery and require hourly energy confirmation.",
         "data": {
           "confirm_hourly_average": "Confirm hourly average kW and interval start timestamps",
           "octopus_rate_entity": "Octopus previous day rates event (optional)",
           "allow_adjusted_rates": "Accept estimated Intelligent adjusted rates",
-          "connect_portal": "Connect myenergi portal (optional)"
+          "connect_portal": "Connect myenergi portal (optional)",
+          "automatic_downloads": "Automatically download myenergi history",
+          "usage_csv_timezone": "Device Use CSV timestamp format"
         }
       },
       "portal_login": {
@@ -38,7 +40,8 @@
       "rate_limited": "Too many sign-in attempts. Wait before trying again.",
       "unsupported_auth": "This account needs a sign-in method or security setup that is not supported here. Complete setup in the official myenergi portal.",
       "storage_error": "Unable to save or remove the private session. Check Home Assistant storage access. CSV imports remain available.",
-      "wrong_account": "Sign in to the same myenergi account as this connection. To change accounts, disconnect it first."
+      "wrong_account": "Sign in to the same myenergi account as this connection. To change accounts, disconnect it first.",
+      "confirm_energy": "Confirm the hourly energy interpretation before enabling automatic downloads."
     }
   },
   "options": {
@@ -49,9 +52,11 @@
           "confirm_hourly_average": "Confirm hourly average kW and interval start timestamps",
           "octopus_rate_entity": "Octopus previous day rates event (optional)",
           "allow_adjusted_rates": "Accept estimated Intelligent adjusted rates",
-          "portal_action": "Portal connection"
+          "portal_action": "Portal connection",
+          "automatic_downloads": "Automatically download myenergi history",
+          "usage_csv_timezone": "Device Use CSV timestamp format"
         },
-        "description": "Keep, connect/reconnect, or disconnect the optional portal session. Disconnecting removes its saved credentials and keeps imported energy statistics."
+        "description": "Automatic downloads include the owned Zappi chargers in the signed-in account, recover up to 90 days initially, then overlap seven days. Disconnecting disables downloads and removes saved credentials while preserving imported statistics."
       },
       "portal_login": {
         "title": "Sign in to myenergi",
@@ -76,7 +81,8 @@
       "rate_limited": "Too many sign-in attempts. Wait before trying again.",
       "unsupported_auth": "This account needs a sign-in method or security setup that is not supported here. Complete setup in the official myenergi portal.",
       "storage_error": "Unable to save or remove the private session. Check Home Assistant storage access. CSV imports remain available.",
-      "wrong_account": "Sign in to the same myenergi account as this connection. To change accounts, disconnect it first."
+      "wrong_account": "Sign in to the same myenergi account as this connection. To change accounts, disconnect it first.",
+      "confirm_energy": "Confirm the hourly energy interpretation before enabling automatic downloads."
     },
     "abort": {
       "reauth_successful": "Signed in again successfully"
@@ -88,6 +94,12 @@
         "keep": "Keep current connection",
         "connect": "Connect or sign in again",
         "disconnect": "Disconnect and remove saved session"
+      }
+    },
+    "usage_csv_timezone": {
+      "options": {
+        "UTC": "Portal export (UTC)",
+        "Europe/London": "Legacy UK local timestamps"
       }
     }
   }

@@ -263,6 +263,12 @@ class PortalClient:
             raise PortalError("Expected a JSON string containing charging CSV")
         return result
 
+    async def async_history_hubs(self):
+        """Read owned hub/device membership; retain only history selectors."""
+        from .history import parse_products
+        result = await self._request('GET', '/api/Product/UserHubsAndDevices')
+        return parse_products(result)
+
     async def async_hourly_raw(self, hub_id: str, day: datetime):
         """Fetch one UTC day; return device groups without guessing device IDs.
 

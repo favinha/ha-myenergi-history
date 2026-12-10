@@ -9,11 +9,14 @@ UTC = timezone.utc
 UK = ZoneInfo('Europe/London')
 HOUR = timedelta(hours=1)
 
+class AmbiguousLocalTimeError(ValueError):
+    """A local CSV timestamp cannot identify one UTC instant."""
+
 def local_timestamp(value):
     naive = datetime.strptime(value, '%m/%d/%Y %H:%M')
     a, b = (naive.replace(tzinfo=UK, fold=f).astimezone(UTC) for f in (0, 1))
     if a != b:
-        raise ValueError('Ambiguous or nonexistent UK clock-change timestamp; export with offsets required')
+        raise AmbiguousLocalTimeError('Ambiguous or nonexistent UK clock-change timestamp; export with offsets required')
     return a
 
 def number(value):
@@ -22,7 +25,9 @@ def number(value):
         raise ValueError('Invalid nonnegative energy value')
     return n
 
-def read_usage(path, cutoff):
+def read_usage(path, cutoff, *, timestamp_zone='Europe/London'):
+    if timestamp_zone not in ('UTC', 'Europe/London'):
+        raise ValueError('Unsupported usage CSV timestamp zone')
     result = {}
     with open(path, encoding='utf-8-sig', newline='') as f:
         reader = csv.DictReader(f)
@@ -30,7 +35,8 @@ def read_usage(path, cutoff):
         if not columns:
             raise ValueError('No recognised Zappi columns')
         for row in reader:
-            t = local_timestamp(row['Timestamp'])
+            t = (datetime.strptime(row['Timestamp'], '%m/%d/%Y %H:%M').replace(tzinfo=UTC)
+                 if timestamp_zone == 'UTC' else local_timestamp(row['Timestamp']))
             if t.minute or t.second:
                 raise ValueError('Expected hourly rows')
             if t + HOUR > cutoff:
@@ -62,7 +68,7 @@ def read_rates(path):
             rates[key] = rate
     return rates
 
-def statistics(ledger, rates):
+def statistics(ledger, rates, baseline_markers=None):
     groups = {}
     for key, kwh in ledger.items():
         serial, ts = key.split('|')
@@ -73,6 +79,12 @@ def statistics(ledger, rates):
         rows.sort()
         # Baseline prevents the first measured interval disappearing from differences.
         baseline = rows[0][0] - HOUR
+        points = dict(rows)
+        for value in (baseline_markers or {}).get(serial, []):
+            stamp = datetime.fromisoformat(value)
+            if baseline < stamp <= rows[-1][0] and stamp not in points:
+                points[stamp] = 0.0  # Retained counter anchor, not a new energy measurement.
+        rows = sorted(points.items())
         energy.append({'start': baseline, 'sum': 0.0})
         cost.append({'start': baseline, 'sum': 0.0})
         complete = True
@@ -101,7 +113,16 @@ def parse_sessions_csv(text, cutoff):
     return _session_rows(csv.DictReader(StringIO(text.lstrip("\ufeff"))), cutoff)
 
 
-def _session_rows(reader, cutoff):
+def parse_sessions_csv_with_gaps(text, cutoff):
+    """Remote sessions can report ambiguous rows without guessing their time."""
+    if not text.strip('\ufeff \t\r\n'):
+        return {}, 0  # The observed API returns a JSON empty string when no sessions exist.
+    ambiguous = []
+    rows = _session_rows(csv.DictReader(StringIO(text.lstrip("\ufeff"))), cutoff, ambiguous=ambiguous)
+    return rows, len(ambiguous)
+
+
+def _session_rows(reader, cutoff, *, ambiguous=None):
     result = {}
     required = {'Zappi Serial', 'Charge Delivered (kWh)', 'Green Energy Delivered (kWh)'}
     for prefix in ('Plugged', 'Unplugged', 'Charge Start', 'Charge Stop'):
@@ -116,15 +137,21 @@ def _session_rows(reader, cutoff):
             return local_timestamp(row[prefix+' Date']+' '+row[prefix+' Time'])
         if not row['Unplugged Date'] or not row['Unplugged Time']:
             continue
-        plugged, unplugged = ts('Plugged'), ts('Unplugged')
-        if unplugged > cutoff:
+        try:
+            plugged, unplugged = ts('Plugged'), ts('Unplugged')
+            if unplugged > cutoff:
+                continue
+            delivered = number(row['Charge Delivered (kWh)'])
+            green = number(row['Green Energy Delivered (kWh)'])
+            if delivered == 0 and not row['Charge Start Date']:
+                start = stop = plugged
+            else:
+                start, stop = ts('Charge Start'), ts('Charge Stop')
+        except AmbiguousLocalTimeError:
+            if ambiguous is None:
+                raise
+            ambiguous.append(True)
             continue
-        delivered = number(row['Charge Delivered (kWh)'])
-        green = number(row['Green Energy Delivered (kWh)'])
-        if delivered == 0 and not row['Charge Start Date']:
-            start = stop = plugged
-        else:
-            start, stop = ts('Charge Start'), ts('Charge Stop')
         if not plugged <= start <= stop <= unplugged or green > delivered:
             raise ValueError('Invalid charging session bounds or energy')
         key = f'{serial}|{plugged.isoformat()}'

@@ -10,7 +10,7 @@ from custom_components.myenergi_history.credentials import REF, credential_store
 from custom_components.myenergi_history.portal import CognitoTokens, PortalAuthError
 
 DOMAIN = 'myenergi_history'
-SETTINGS = {'confirm_hourly_average': True, 'allow_adjusted_rates': False}
+SETTINGS = {'confirm_hourly_average': True, 'allow_adjusted_rates': False, 'automatic_downloads': False, 'usage_csv_timezone': 'UTC'}
 PASSWORD = 'synthetic-password-never-save'
 
 def session(subject='synthetic-account-a'):
@@ -152,3 +152,46 @@ async def test_options_can_clear_original_tariff_selection(hass):
         await hass.config_entries.options.async_configure(result['flow_id'],{**SETTINGS,'portal_action':'keep'})
         await hass.async_block_till_done()
     assert {**entry.data,**entry.options}['octopus_rate_entity'] is None
+
+async def test_automatic_downloads_require_energy_confirmation(hass):
+    result=await hass.config_entries.flow.async_init(DOMAIN,context={'source':'user'})
+    result=await hass.config_entries.flow.async_configure(result['flow_id'],{**SETTINGS,'automatic_downloads':True,'confirm_hourly_average':False})
+    assert result['step_id']=='user' and result['errors']=={'base':'confirm_energy'}
+    hass.config_entries.flow.async_abort(result['flow_id'])
+
+async def test_automatic_downloads_route_to_private_login(hass):
+    result=await hass.config_entries.flow.async_init(DOMAIN,context={'source':'user'})
+    result=await hass.config_entries.flow.async_configure(result['flow_id'],{**SETTINGS,'automatic_downloads':True})
+    assert result['step_id']=='portal_login'
+    hass.config_entries.flow.async_abort(result['flow_id'])
+
+async def test_existing_csv_entry_enabling_downloads_needs_private_login(hass):
+    entry=MockConfigEntry(domain=DOMAIN,unique_id=DOMAIN,data=SETTINGS)
+    entry.add_to_hass(hass)
+    result=await hass.config_entries.options.async_init(entry.entry_id)
+    result=await hass.config_entries.options.async_configure(result['flow_id'],{**SETTINGS,'automatic_downloads':True,'portal_action':'keep'})
+    assert result['step_id']=='portal_login'
+    hass.config_entries.options.async_abort(result['flow_id'])
+
+async def test_disconnect_disables_downloads_and_preserves_other_options(hass):
+    from custom_components.myenergi_history.credentials import async_replace_credentials
+    reference=await async_replace_credentials(hass,session())
+    entry=MockConfigEntry(domain=DOMAIN,unique_id=DOMAIN,data={**SETTINGS,REF:reference,'automatic_downloads':True})
+    entry.add_to_hass(hass)
+    result=await hass.config_entries.options.async_init(entry.entry_id)
+    with patch('homeassistant.config_entries.ConfigEntries.async_reload',return_value=True):
+        await hass.config_entries.options.async_configure(result['flow_id'],{**SETTINGS,'automatic_downloads':True,'portal_action':'disconnect'})
+        await hass.async_block_till_done()
+    assert entry.options[REF] is None and entry.options['automatic_downloads'] is False
+    assert entry.options['confirm_hourly_average'] is True
+
+async def test_new_csv_entries_use_utc_and_existing_entries_keep_legacy_default(hass):
+    entry=MockConfigEntry(domain=DOMAIN,unique_id=DOMAIN,data={'confirm_hourly_average':True,'allow_adjusted_rates':False})
+    entry.add_to_hass(hass)
+    result=await hass.config_entries.options.async_init(entry.entry_id)
+    with patch('homeassistant.config_entries.ConfigEntries.async_reload',return_value=True):
+        await hass.config_entries.options.async_configure(result['flow_id'],{'confirm_hourly_average':True,'allow_adjusted_rates':False,'portal_action':'keep'})
+        await hass.async_block_till_done()
+    assert entry.options['usage_csv_timezone']=='Europe/London'
+    from custom_components.myenergi_history.config_flow import schema
+    assert schema({})({'confirm_hourly_average':True,'allow_adjusted_rates':False})['usage_csv_timezone']=='UTC'

@@ -1,5 +1,11 @@
 # Portal history investigation — updated 10 December 2026
 
+**Current follow-up:** the development branch now has opt-in automatic downloads,
+owned-device discovery, restartable backfill and validated hourly ingestion.
+See [automatic history and isolated acceptance results](automatic-history.md).
+The earlier missing-feature statements below describe dated snapshots. The live
+instance retains the preceding authentication-only build.
+
 The initial findings below were gathered on 9 December. Live sign-in and renewal
 were subsequently verified as recorded in the 10 December update.
 

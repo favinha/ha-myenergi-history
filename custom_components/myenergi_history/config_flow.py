@@ -11,7 +11,7 @@ from .credentials import REF, CredentialStorageError, async_replace_credentials,
 from .portal import PortalAuthError, PortalError, PortalRateLimitError
 
 DOMAIN = 'myenergi_history'
-_SETTING_KEYS = ('confirm_hourly_average', 'allow_adjusted_rates', 'octopus_rate_entity')
+_SETTING_KEYS = ('confirm_hourly_average', 'allow_adjusted_rates', 'octopus_rate_entity', 'automatic_downloads', 'usage_csv_timezone')
 
 
 def schema(defaults, *, options=False):
@@ -20,6 +20,9 @@ def schema(defaults, *, options=False):
     key = 'octopus_rate_entity'
     fields[vol.Optional(key, **({'description': {'suggested_value': defaults[key]}} if defaults.get(key) else {}))] = EntitySelector(
         EntitySelectorConfig(domain='event', integration='octopus_energy'))
+    fields[vol.Optional('automatic_downloads', default=defaults.get('automatic_downloads', False))] = bool
+    fields[vol.Optional('usage_csv_timezone', default=defaults.get('usage_csv_timezone', 'Europe/London' if options else 'UTC'))] = SelectSelector(
+        SelectSelectorConfig(options=['UTC', 'Europe/London'], translation_key='usage_csv_timezone'))
     if options:
         fields[vol.Required('portal_action', default='keep')] = SelectSelector(
             SelectSelectorConfig(options=['keep', 'connect', 'disconnect'], translation_key='portal_action'))
@@ -128,8 +131,11 @@ class ConfigFlow(PortalLogin, config_entries.ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
         if user_input is not None:
+            if user_input.get('automatic_downloads') and not user_input.get('confirm_hourly_average'):
+                return self.async_show_form(step_id='user', data_schema=schema(user_input),
+                                            errors={'base': 'confirm_energy'})
             self._settings = {key: user_input[key] for key in _SETTING_KEYS if key in user_input}
-            if user_input.get('connect_portal'):
+            if user_input.get('connect_portal') or user_input.get('automatic_downloads'):
                 return await self.async_step_portal_login()
             return self.async_create_entry(title='myenergi Historical Energy', data=self._settings)
         return self.async_show_form(step_id='user', data_schema=schema({}))
@@ -153,10 +159,13 @@ class OptionsFlow(PortalLogin, config_entries.OptionsFlowWithReload):
         current = {**self.config_entry.data, **self.config_entry.options}
         errors = {}
         if user_input is not None:
+            if user_input.get('automatic_downloads') and not user_input.get('confirm_hourly_average'):
+                return self.async_show_form(step_id='init', data_schema=schema({**current, **user_input}, options=True),
+                                            errors={'base': 'confirm_energy'})
             self._settings = {key: user_input[key] for key in _SETTING_KEYS if key in user_input}
             action = user_input.get('portal_action', 'keep')
             self._settings['octopus_rate_entity'] = user_input.get('octopus_rate_entity')
-            if action == 'connect':
+            if action == 'connect' or (self._settings.get('automatic_downloads') and not current.get(REF) and action != 'disconnect'):
                 return await self.async_step_portal_login()
             reference = current.get(REF)
             if action == 'disconnect':
@@ -164,6 +173,7 @@ class OptionsFlow(PortalLogin, config_entries.OptionsFlowWithReload):
                     if reference:
                         await credential_store(self.hass, reference).async_remove()
                     reference = None
+                    self._settings['automatic_downloads'] = False
                 except CredentialStorageError:
                     errors['base'] = 'storage_error'
             if not errors:
