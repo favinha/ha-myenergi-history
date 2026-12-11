@@ -195,3 +195,11 @@ Refresh-token rotation and long-term expiry were not established by this test.
 Earlier notes saying the HA sign-in/provider connection is missing are historical;
 [the current authentication report](docs/private-authentication.md) records the
 implementation, 90 local checks, compatibility versions and remaining limits.
+
+
+## Automatic Octopus EV history — 0.3.0a5
+
+Optional, read-only downloads now use the existing Octopus Energy connection to
+refresh completed EV price/cost history without manual exports. Enable the
+same-home option after checking the import-meter binding and backing up.
+[Schedule, preview, preservation and compatibility limits](docs/automatic-octopus-ev-history.md).

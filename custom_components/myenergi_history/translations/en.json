@@ -11,7 +11,8 @@
           "connect_portal": "Connect myenergi portal (optional)",
           "automatic_downloads": "Automatically download myenergi history",
           "usage_csv_timezone": "Device Use CSV timestamp format",
-          "automatic_rate_recovery": "Recover missing Octopus tariff rates automatically"
+          "automatic_rate_recovery": "Recover missing Octopus tariff rates automatically",
+          "automatic_octopus_ev_history": "Automatically recover Octopus EV prices for the same home and charger"
         }
       },
       "portal_login": {
@@ -42,7 +43,8 @@
       "unsupported_auth": "This account needs a sign-in method or security setup that is not supported here. Complete setup in the official myenergi portal.",
       "storage_error": "Unable to save or remove the private session. Check Home Assistant storage access. CSV imports remain available.",
       "wrong_account": "Sign in to the same myenergi account as this connection. To change accounts, disconnect it first.",
-      "confirm_energy": "Confirm the hourly energy interpretation before enabling automatic downloads."
+      "confirm_energy": "Confirm the hourly energy interpretation before enabling automatic downloads.",
+      "confirm_octopus_ev": "Select this home\u2019s Octopus import rates event, confirm hourly energy and accept estimated adjusted prices first. Automatic EV history requires one cached charger."
     }
   },
   "options": {
@@ -56,9 +58,10 @@
           "portal_action": "Portal connection",
           "automatic_downloads": "Automatically download myenergi history",
           "usage_csv_timezone": "Device Use CSV timestamp format",
-          "automatic_rate_recovery": "Recover missing Octopus tariff rates automatically"
+          "automatic_rate_recovery": "Recover missing Octopus tariff rates automatically",
+          "automatic_octopus_ev_history": "Automatically recover Octopus EV prices for the same home and charger"
         },
-        "description": "Automatic downloads include the owned Zappi chargers in the signed-in account, recover up to 90 days initially, then overlap seven days. Disconnecting disables downloads and removes saved credentials while preserving imported statistics."
+        "description": "Automatic downloads include the owned Zappi chargers in the signed-in account, recover up to 90 days initially, then overlap seven days. Disconnecting disables downloads and removes saved credentials while preserving imported statistics. Octopus EV prices use the existing Octopus integration connection, update completed days and refresh recent estimates. Enable only when its import meter and the cached charger belong to the same home. Supplier data can lag by several days. No Octopus credentials are copied."
       },
       "portal_login": {
         "title": "Sign in to myenergi",
@@ -84,7 +87,8 @@
       "unsupported_auth": "This account needs a sign-in method or security setup that is not supported here. Complete setup in the official myenergi portal.",
       "storage_error": "Unable to save or remove the private session. Check Home Assistant storage access. CSV imports remain available.",
       "wrong_account": "Sign in to the same myenergi account as this connection. To change accounts, disconnect it first.",
-      "confirm_energy": "Confirm the hourly energy interpretation before enabling automatic downloads."
+      "confirm_energy": "Confirm the hourly energy interpretation before enabling automatic downloads.",
+      "confirm_octopus_ev": "Select this home\u2019s Octopus import rates event, confirm hourly energy and accept estimated adjusted prices first. Automatic EV history requires one cached charger."
     },
     "abort": {
       "reauth_successful": "Signed in again successfully"

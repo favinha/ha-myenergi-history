@@ -11,7 +11,7 @@ from .credentials import REF, CredentialStorageError, async_replace_credentials,
 from .portal import PortalAuthError, PortalError, PortalRateLimitError
 
 DOMAIN = 'myenergi_history'
-_SETTING_KEYS = ('confirm_hourly_average', 'allow_adjusted_rates', 'octopus_rate_entity', 'automatic_downloads', 'usage_csv_timezone', 'automatic_rate_recovery')
+_SETTING_KEYS = ('confirm_hourly_average', 'allow_adjusted_rates', 'octopus_rate_entity', 'automatic_downloads', 'usage_csv_timezone', 'automatic_rate_recovery', 'automatic_octopus_ev_history')
 
 
 def schema(defaults, *, options=False):
@@ -22,6 +22,7 @@ def schema(defaults, *, options=False):
         EntitySelectorConfig(domain='event', integration='octopus_energy'))
     fields[vol.Optional('automatic_downloads', default=defaults.get('automatic_downloads', False))] = bool
     fields[vol.Optional('automatic_rate_recovery', default=defaults.get('automatic_rate_recovery', False))] = bool
+    fields[vol.Optional('automatic_octopus_ev_history', default=defaults.get('automatic_octopus_ev_history', False))] = bool
     fields[vol.Optional('usage_csv_timezone', default=defaults.get('usage_csv_timezone', 'Europe/London' if options else 'UTC'))] = SelectSelector(
         SelectSelectorConfig(options=['UTC', 'Europe/London'], translation_key='usage_csv_timezone'))
     if options:
@@ -132,6 +133,8 @@ class ConfigFlow(PortalLogin, config_entries.ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
         if user_input is not None:
+            if user_input.get('automatic_octopus_ev_history') and not all(user_input.get(k) for k in ('confirm_hourly_average', 'allow_adjusted_rates', 'octopus_rate_entity')):
+                return self.async_show_form(step_id='user', data_schema=schema(user_input), errors={'base': 'confirm_octopus_ev'})
             if user_input.get('automatic_downloads') and not user_input.get('confirm_hourly_average'):
                 return self.async_show_form(step_id='user', data_schema=schema(user_input),
                                             errors={'base': 'confirm_energy'})
@@ -160,6 +163,8 @@ class OptionsFlow(PortalLogin, config_entries.OptionsFlowWithReload):
         current = {**self.config_entry.data, **self.config_entry.options}
         errors = {}
         if user_input is not None:
+            if user_input.get('automatic_octopus_ev_history') and not all(user_input.get(k) for k in ('confirm_hourly_average', 'allow_adjusted_rates', 'octopus_rate_entity')):
+                return self.async_show_form(step_id='init', data_schema=schema({**current, **user_input}, options=True), errors={'base': 'confirm_octopus_ev'})
             if user_input.get('automatic_downloads') and not user_input.get('confirm_hourly_average'):
                 return self.async_show_form(step_id='init', data_schema=schema({**current, **user_input}, options=True),
                                             errors={'base': 'confirm_energy'})

@@ -10,7 +10,7 @@ from custom_components.myenergi_history.credentials import REF, credential_store
 from custom_components.myenergi_history.portal import CognitoTokens, PortalAuthError
 
 DOMAIN = 'myenergi_history'
-SETTINGS = {'confirm_hourly_average': True, 'allow_adjusted_rates': False, 'automatic_downloads': False, 'usage_csv_timezone': 'UTC', 'automatic_rate_recovery': False}
+SETTINGS = {'confirm_hourly_average': True, 'allow_adjusted_rates': False, 'automatic_downloads': False, 'usage_csv_timezone': 'UTC', 'automatic_rate_recovery': False, 'automatic_octopus_ev_history': False}
 PASSWORD = 'synthetic-password-never-save'
 
 def session(subject='synthetic-account-a'):

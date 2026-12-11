@@ -67,7 +67,7 @@ def parse_export(data, cutoff):
     return records, hashlib.sha256(data).hexdigest()
 
 
-def merge_export(ledger, serial, records, digest, now):
+def merge_export(ledger, serial, records, digest, now, *, source='octopus_home_ev_csv_estimate'):
     candidate = copy.deepcopy(ledger)
     target = candidate.setdefault('octopus_ev_records', {})
     changed = 0
@@ -78,7 +78,7 @@ def merge_export(ledger, serial, records, digest, now):
             target[key] = item
             changed += 1
     candidate.setdefault('octopus_ev_imports', {}).setdefault(digest, {
-        'source': 'octopus_home_ev_csv_estimate', 'imported_at': now.isoformat(),
+        'source': source, 'imported_at': now.isoformat(),
         'rows': len(records), 'first_start': min(records), 'last_start': max(records),
     })
     return candidate, changed

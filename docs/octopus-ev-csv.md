@@ -119,3 +119,8 @@ totals and deployment evidence stay in the local report.
 
 No new credentials, dispatch-control calls or automatic authenticated supplier
 export endpoint are introduced. Exports are obtained through the signed-in UI.
+
+
+Version 0.3.0a5 adds an optional [automatic source](automatic-octopus-ev-history.md)
+through the existing Octopus integration. Manual CSV import remains available;
+CSV files themselves are not automatically discovered or uploaded.

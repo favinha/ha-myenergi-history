@@ -23,6 +23,8 @@ from .history import merge_downloaded_energy, remember_statistic_baselines, appl
 from .rate_recovery import RateRecovery, missing_slots
 from .intelligent import effective_rates, recovery_plan, retained_observations
 from .octopus_csv import parse_export, merge_export, charger_rates, supplier_statistics, coverage
+from .octopus_ev import EVHistoryDownloads, EVHistoryError
+from .rate_recovery import RateRecoveryError
 from .portal import PortalAuthError, PortalError
 from .core import UK, read_usage, read_rates, statistics, read_sessions, reconcile, merge_rate_snapshot, missing_rate_slots
 
@@ -44,6 +46,7 @@ async def async_setup_entry(hass, entry):
     folder = Path(hass.config.path('myenergi_history'))
     store = Store(hass, 1, DOMAIN)
     rates_recovery = RateRecovery(hass, cfg.get('octopus_rate_entity'))
+    ev_downloads = EVHistoryDownloads(hass, cfg.get('octopus_rate_entity'))
     lock = asyncio.Lock()
     sync_state = {'downloads': downloads, 'lock': lock, 'stopped': False}
 
@@ -259,6 +262,50 @@ async def async_setup_entry(hass, entry):
             raise HomeAssistantError('Confirm the hourly energy interpretation before correcting history')
         return await sync(correction_hours=call.data['hours'], correction_serial=call.data.get('charger_serial'))
 
+    async def download_ev(*, apply=False, day=None, confirmed=False):
+        if not cfg.get('confirm_hourly_average') or not cfg.get('allow_adjusted_rates'):
+            raise HomeAssistantError('Confirm hourly energy and accept estimated Intelligent adjusted rates first')
+        if apply and not (confirmed or cfg.get('automatic_octopus_ev_history')):
+            raise HomeAssistantError('Confirm this Octopus import account belongs to the cached charger')
+        async with lock:
+            if sync_state['stopped']:
+                raise HomeAssistantError('Historical integration is stopping')
+            old = copy.deepcopy(await store.async_load() or {})
+            if not old.get('energy'):
+                raise HomeAssistantError('Import historical energy before downloading EV estimates')
+            try:
+                candidate, report = await ev_downloads.async_prepare(old, datetime.now(UK), day=day)
+            except (EVHistoryError, RateRecoveryError) as error:
+                raise HomeAssistantError(str(error)) from None
+            except (ValueError, TypeError):
+                raise HomeAssistantError('Choose a valid completed UK day') from None
+            before, after = calculated(old), calculated(candidate)
+            source_before, source_after = supplier_statistics(old), supplier_statistics(candidate)
+            serial = next(iter(after))
+            previous = before[serial][1]
+            revised = after[serial][1]
+            published = 0
+            if apply and candidate != old:
+                await store.async_save(candidate)
+                if revised is not None and previous != revised:
+                    publish_cost(serial, 'estimated_cost', revised); published += 1
+                for device, rows in source_after.items():
+                    if rows is not None and rows != source_before.get(device):
+                        publish_cost(device, 'octopus_ev_estimated_cost', rows); published += 1
+            status = report['status']
+            if status == 'downloaded':
+                status = ('applied' if apply else 'preview') if report['changed_records'] else 'no_change'
+            source_days = [key.split('|')[1] for key in candidate.get('octopus_ev_records', {})]
+            return {**report, 'status': status, 'applied_records': report['changed_records'] if apply else 0,
+                    'published_cost_series': published, 'supplier_series_complete': bool(source_after) and all(r is not None for r in source_after.values()),
+                    'latest_imported_interval': max(source_days) if source_days else None,
+                    'prior_zappi_estimated_cost_gbp': previous[-1]['sum'] if previous else None,
+                    'new_zappi_estimated_cost_gbp': revised[-1]['sum'] if revised else None}
+
+    async def service_download_ev(call):
+        return await download_ev(apply=call.data.get('apply', False), day=call.data.get('day'),
+                                 confirmed=call.data.get('confirm_same_account', False))
+
 
     async def download_and_sync(*, full_backfill=False):
         if not cfg.get('confirm_hourly_average'):
@@ -308,6 +355,11 @@ async def async_setup_entry(hass, entry):
                                      vol.Optional('apply', default=False): cv.boolean,
                                      vol.Optional('confirm_same_account', default=False): cv.boolean}),
                                  supports_response=SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, 'download_octopus_ev_history', service_download_ev,
+                                 schema=vol.Schema({vol.Optional('day'): cv.string,
+                                     vol.Optional('apply', default=False): cv.boolean,
+                                     vol.Optional('confirm_same_account', default=False): cv.boolean}),
+                                 supports_response=SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, 'correct_cached_zeros', service_correct_zeros,
                                  schema=vol.Schema({vol.Required('hours'):vol.All(cv.ensure_list,[cv.string]), vol.Optional('charger_serial'):cv.string}),
                                  supports_response=SupportsResponse.OPTIONAL)
@@ -342,8 +394,14 @@ async def async_setup_entry(hass, entry):
                 await sync(recover_rates=True)
         except Exception:
             _LOGGER.warning('Portal history recovery deferred; previous data remains available')
+        if cfg.get('automatic_octopus_ev_history') and not sync_state['stopped']:
+            try:
+                report = await download_ev(apply=True)
+                _LOGGER.info('Octopus EV history: %s, %d changed intervals', report['status'], report['changed_records'])
+            except Exception:
+                _LOGGER.warning('Octopus EV history deferred; existing energy and cost history retained')
 
-    if cfg.get('automatic_downloads') or cfg.get('automatic_rate_recovery'):
+    if cfg.get('automatic_downloads') or cfg.get('automatic_rate_recovery') or cfg.get('automatic_octopus_ev_history'):
         entry.async_on_unload(async_track_time_interval(hass, recover, timedelta(minutes=15)))
         remove_started = None
 
@@ -368,6 +426,7 @@ async def async_setup_entry(hass, entry):
             entry.async_on_unload(cancel_startup)
     sync_state['sync'] = sync
     sync_state['rate_recovery'] = rates_recovery
+    sync_state['ev_downloads'] = ev_downloads
     hass.data.setdefault(_SYNC_RUNTIME, {})[entry.entry_id] = sync_state
     return True
 
@@ -376,6 +435,7 @@ async def async_unload_entry(hass,entry):
     if runtime:
         runtime['stopped'] = True
         runtime['rate_recovery'].stopped = True
+        await runtime['ev_downloads'].async_close()
         await runtime['downloads'].async_close()
         async with runtime['lock']:
             pass
@@ -385,6 +445,7 @@ async def async_unload_entry(hass,entry):
     hass.services.async_remove(DOMAIN,'recover_rates')
     hass.services.async_remove(DOMAIN,'recover_intelligent_rates')
     hass.services.async_remove(DOMAIN,'import_octopus_ev_history')
+    hass.services.async_remove(DOMAIN,'download_octopus_ev_history')
     hass.services.async_remove(DOMAIN,'correct_cached_zeros')
     return True
 

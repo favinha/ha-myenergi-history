@@ -65,3 +65,21 @@ import_octopus_ev_history:
       default: false
       selector:
         boolean: {}
+
+download_octopus_ev_history:
+  name: Download Octopus EV price estimates
+  description: Read-only supplier history for the configured import meter and single cached charger. Preview is the default; automatic recovery applies validated days. Existing energy and manual prices are preserved.
+  fields:
+    day:
+      description: Optional completed UK day (YYYY-MM-DD), within 90 days and cached energy coverage. Otherwise chooses the next due day.
+      selector:
+        date:
+    apply:
+      default: false
+      selector:
+        boolean:
+    confirm_same_account:
+      description: Required to apply unless automatic recovery was enabled for this home and charger.
+      default: false
+      selector:
+        boolean:
