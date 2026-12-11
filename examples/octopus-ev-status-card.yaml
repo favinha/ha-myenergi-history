@@ -1,0 +1,27 @@
+type: markdown
+content: |-
+  ## Octopus EV history
+  {% set entity = 'sensor.octopus_ev_history_status' %}
+  {% set status = states(entity) %}
+  {% if status in ['unknown', 'unavailable'] %}
+  ⚠️ **Status unavailable**
+
+  Check that the myenergi history integration is loaded. Existing history is kept.
+  {% else %}
+  {% set labels = {'up_to_date': '✅ Up to date', 'waiting_for_supplier': '🕓 Waiting for supplier', 'stale': '⚠️ Stale data', 'failed': '🔴 Download failed', 'disabled': '⏸ Automatic downloads disabled'} %}
+  **{{ labels.get(status, '⚠️ Status unavailable') }}**
+
+  Latest completed UK day: **{{ state_attr(entity, 'latest_complete_day') or 'Not downloaded yet' }}**
+
+  {% set success = state_attr(entity, 'last_success') %}
+  Last successful check: **{{ (as_timestamp(success) | timestamp_custom('%d %b %Y at %H:%M')) if success else 'Not yet' }}**
+
+  {% set attempt = state_attr(entity, 'last_attempt') %}
+  Last attempt: **{{ (as_timestamp(attempt) | timestamp_custom('%d %b %Y at %H:%M')) if attempt else 'Not yet' }}**
+
+  {{ state_attr(entity, 'message') or '' }}
+  {% if state_attr(entity, 'failed') and state_attr(entity, 'stale') %}
+
+  ⚠️ The saved history or successful check is also overdue.
+  {% endif %}
+  {% endif %}

@@ -10,7 +10,7 @@ from homeassistant import config_entries
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
 from homeassistant.core import SupportsResponse, callback
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, Platform
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.history import get_significant_states
@@ -24,6 +24,7 @@ from .rate_recovery import RateRecovery, missing_slots
 from .intelligent import effective_rates, recovery_plan, retained_observations
 from .octopus_csv import parse_export, merge_export, charger_rates, supplier_statistics, coverage
 from .octopus_ev import EVHistoryDownloads, EVHistoryError
+from .ev_status import EVStatusMonitor
 from .rate_recovery import RateRecoveryError
 from .portal import PortalAuthError, PortalError
 from .core import UK, read_usage, read_rates, statistics, read_sessions, reconcile, merge_rate_snapshot, missing_rate_slots
@@ -47,6 +48,8 @@ async def async_setup_entry(hass, entry):
     store = Store(hass, 1, DOMAIN)
     rates_recovery = RateRecovery(hass, cfg.get('octopus_rate_entity'))
     ev_downloads = EVHistoryDownloads(hass, cfg.get('octopus_rate_entity'))
+    status_monitor = EVStatusMonitor(hass, entry.entry_id, store, cfg.get('automatic_octopus_ev_history'))
+    await status_monitor.async_initialize()
     lock = asyncio.Lock()
     sync_state = {'downloads': downloads, 'lock': lock, 'stopped': False}
 
@@ -292,6 +295,8 @@ async def async_setup_entry(hass, entry):
                 for device, rows in source_after.items():
                     if rows is not None and rows != source_before.get(device):
                         publish_cost(device, 'octopus_ev_estimated_cost', rows); published += 1
+            if apply:
+                await status_monitor.async_result()
             status = report['status']
             if status == 'downloaded':
                 status = ('applied' if apply else 'preview') if report['changed_records'] else 'no_change'
@@ -399,6 +404,7 @@ async def async_setup_entry(hass, entry):
                 report = await download_ev(apply=True)
                 _LOGGER.info('Octopus EV history: %s, %d changed intervals', report['status'], report['changed_records'])
             except Exception:
+                await status_monitor.async_failure()
                 _LOGGER.warning('Octopus EV history deferred; existing energy and cost history retained')
 
     if cfg.get('automatic_downloads') or cfg.get('automatic_rate_recovery') or cfg.get('automatic_octopus_ev_history'):
@@ -427,10 +433,14 @@ async def async_setup_entry(hass, entry):
     sync_state['sync'] = sync
     sync_state['rate_recovery'] = rates_recovery
     sync_state['ev_downloads'] = ev_downloads
+    sync_state['status_monitor'] = status_monitor
     hass.data.setdefault(_SYNC_RUNTIME, {})[entry.entry_id] = sync_state
+    await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
     return True
 
 async def async_unload_entry(hass,entry):
+    if not await hass.config_entries.async_unload_platforms(entry, [Platform.SENSOR]):
+        return False
     runtime = hass.data.get(_SYNC_RUNTIME, {}).pop(entry.entry_id, None)
     if runtime:
         runtime['stopped'] = True

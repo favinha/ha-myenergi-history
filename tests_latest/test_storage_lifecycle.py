@@ -59,12 +59,13 @@ class CurrentHaStartup(unittest.IsolatedAsyncioTestCase):
         import custom_components.myenergi_history as integration
         with tempfile.TemporaryDirectory() as folder:
             hass=HomeAssistant(folder)
+            hass.config_entries=SimpleNamespace(async_forward_entry_setups=AsyncMock(),async_unload_platforms=AsyncMock(return_value=True))
             cleanup=[]
             entry=SimpleNamespace(entry_id='synthetic-entry',data={'confirm_hourly_average':True,'automatic_downloads':True},options={},async_on_unload=cleanup.append)
             entry.async_create_background_task=lambda h,coro,name:h.async_create_background_task(coro,name)
             downloads=SimpleNamespace(async_due=AsyncMock(return_value=False),async_close=AsyncMock())
             try:
-                with patch.object(integration,'HistoryDownloads',return_value=downloads),patch('homeassistant.helpers.event.async_track_time_interval',return_value=lambda:None),patch('homeassistant.helpers.event.async_track_utc_time_change',return_value=lambda:None):
+                with patch('homeassistant.config_entries.ConfigEntries.async_forward_entry_setups',new_callable=AsyncMock),patch('homeassistant.config_entries.ConfigEntries.async_unload_platforms',new_callable=AsyncMock,return_value=True),patch.object(integration,'HistoryDownloads',return_value=downloads),patch('homeassistant.helpers.event.async_track_time_interval',return_value=lambda:None),patch('homeassistant.helpers.event.async_track_utc_time_change',return_value=lambda:None):
                     await integration.async_setup_entry(hass,entry)
                     with self.assertNoLogs('homeassistant.core',logging.ERROR):
                         hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)

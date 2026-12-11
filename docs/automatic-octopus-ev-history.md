@@ -105,3 +105,9 @@ verified source responses and a synthetic fallback tariff. Authentication itself
 was verified separately through the existing real-account client; credentials
 were not copied into the isolated test. Private reports retain account-specific
 coverage, preservation and deployment evidence.
+
+
+Version 0.3.0a6 adds a [read-only download status sensor and card](octopus-ev-status.md),
+including separate supplier-pending, failure and stale-data states. Unsupported
+or invalid source responses now report `failed`; valid incomplete days remain
+`pending`. Both retain existing prices.

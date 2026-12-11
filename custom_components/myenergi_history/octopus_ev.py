@@ -43,6 +43,10 @@ class EVHistoryError(Exception):
     """Only static, redacted messages may escape this boundary."""
 
 
+class EVHistoryNotReady(EVHistoryError):
+    """A valid response has not supplied every interval of the requested day."""
+
+
 def bounds(day):
     return (datetime.combine(day, time.min, UK).astimezone(UTC),
             datetime.combine(day + timedelta(days=1), time.min, UK).astimezone(UTC))
@@ -139,7 +143,7 @@ def normalize(response, point, day):
         raw, modelled = streams
         expected = {start + i * HALF for i in range(int((end - start) / HALF))}
         if set(raw) != expected or not set(modelled).issubset(expected):
-            raise ValueError
+            raise EVHistoryNotReady('Completed EV day is not available yet')
         result = {}
         for at in sorted(expected):
             node = raw[at]
@@ -231,10 +235,13 @@ class EVHistoryDownloads:
                 records, digest = normalize(response, point, day)
             except asyncio.CancelledError:
                 raise
-            except EVHistoryError:
+            except EVHistoryNotReady:
                 state.setdefault('days', {})[day.isoformat()] = {'checked_at': now.timestamp(), 'retry_after': now.timestamp() + 21600, 'complete': False}
                 state['status'] = 'pending'
                 return candidate, {**report, 'status': 'pending'}
+            except EVHistoryError:
+                state.update(status='failed', retry_after=now.timestamp() + 3600)
+                return candidate, {**report, 'status': 'failed'}
             except Exception:
                 state.update(status='deferred', retry_after=now.timestamp() + 3600)
                 return candidate, {**report, 'status': 'deferred'}

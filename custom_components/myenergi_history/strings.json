@@ -108,5 +108,19 @@
         "Europe/London": "Legacy UK local timestamps"
       }
     }
+  },
+  "entity": {
+    "sensor": {
+      "octopus_ev_history_status": {
+        "name": "Octopus EV history status",
+        "state": {
+          "up_to_date": "Up to date",
+          "waiting_for_supplier": "Waiting for supplier",
+          "stale": "Stale",
+          "failed": "Failed",
+          "disabled": "Disabled"
+        }
+      }
+    }
   }
 }

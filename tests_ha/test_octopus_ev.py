@@ -234,3 +234,13 @@ async def test_options_require_the_import_meter_and_estimate_consent(hass,no_set
         'confirm_hourly_average':True,'allow_adjusted_rates':False,'automatic_octopus_ev_history':True,
         'portal_action':'keep','usage_csv_timezone':'UTC'})
     assert result['errors']=={'base':'confirm_octopus_ev'}
+
+
+@pytest.mark.asyncio
+async def test_malformed_source_is_a_failure_not_a_normal_supplier_delay(hass):
+    from custom_components.myenergi_history.ev_status import snapshot
+    bad=response();node=prop(bad)['measurements']['edges'][0]['node'];node['unit']='wh'
+    connect(hass,bad);original=ledger();candidate,report=await EVHistoryDownloads(hass,ENTITY).async_prepare(original,NOW,day=DAY)
+    assert report['status']=='failed' and candidate[STATE]['status']=='failed'
+    assert 'octopus_ev_records' not in candidate and candidate['energy']==original['energy']
+    assert snapshot(candidate,{'enabled_since':NOW.isoformat()},True,NOW)['state']=='failed'

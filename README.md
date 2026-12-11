@@ -203,3 +203,10 @@ Optional, read-only downloads now use the existing Octopus Energy connection to
 refresh completed EV price/cost history without manual exports. Enable the
 same-home option after checking the import-meter binding and backing up.
 [Schedule, preview, preservation and compatibility limits](docs/automatic-octopus-ev-history.md).
+
+
+## EV download status — 0.3.0a6
+
+A local diagnostic sensor and [dashboard card](examples/octopus-ev-status-card.yaml)
+show the latest complete Octopus EV day, last successful check and clear failure
+or stale-data warnings. [Thresholds, preservation and tests](docs/octopus-ev-status.md).
