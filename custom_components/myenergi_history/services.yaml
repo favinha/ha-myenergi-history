@@ -39,3 +39,29 @@ correct_cached_zeros:
       description: Required when an interval matches multiple cached chargers.
       selector:
         text: {}
+import_octopus_ev_history:
+  name: Import Octopus home and EV CSV estimates
+  description: Preview supplier-estimated EV prices and costs from a local home/EV export. Applies EV-specific prices only where supplier EV consumption is positive; preserves Zappi energy, manual prices and all existing statistic identities. Publishes supplier-reported estimated EV cost separately. Does not fetch account data or use charging controls.
+  fields:
+    filename:
+      name: CSV filename
+      description: An octopus-home-ev-*.csv file in the integration CSV folder.
+      required: true
+      selector:
+        text: {}
+    charger_serial:
+      name: Charger serial (optional)
+      description: Required when more than one charger has imported energy.
+      selector:
+        text: {}
+    apply:
+      name: Apply validated estimates
+      default: false
+      selector:
+        boolean: {}
+    confirm_same_account:
+      name: Confirm the export belongs to this charger and Octopus import account
+      description: Required to apply because the supplier CSV does not contain account or charger identifiers.
+      default: false
+      selector:
+        boolean: {}

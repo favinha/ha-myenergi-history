@@ -22,6 +22,7 @@ from .downloads import HistoryDownloads
 from .history import merge_downloaded_energy, remember_statistic_baselines, apply_saved_corrections, correct_cached_zeros
 from .rate_recovery import RateRecovery, missing_slots
 from .intelligent import effective_rates, recovery_plan, retained_observations
+from .octopus_csv import parse_export, merge_export, charger_rates, supplier_statistics, coverage
 from .portal import PortalAuthError, PortalError
 from .core import UK, read_usage, read_rates, statistics, read_sessions, reconcile, merge_rate_snapshot, missing_rate_slots
 
@@ -45,6 +46,15 @@ async def async_setup_entry(hass, entry):
     rates_recovery = RateRecovery(hass, cfg.get('octopus_rate_entity'))
     lock = asyncio.Lock()
     sync_state = {'downloads': downloads, 'lock': lock, 'stopped': False}
+
+    def calculated(ledger):
+        return statistics(ledger['energy'], effective_rates(ledger, cfg.get('allow_adjusted_rates', False)),
+                          ledger.get('statistic_baselines'), charger_rates(ledger, cfg.get('allow_adjusted_rates', False)))
+
+    def publish_cost(serial, suffix, rows):
+        async_add_external_statistics(hass, {'statistic_id': f'{DOMAIN}:zappi_{serial}_{suffix}', 'source': DOMAIN,
+            'name': f'Zappi {serial} ' + ('Octopus reported EV estimated cost' if suffix == 'octopus_ev_estimated_cost' else 'estimated_cost'),
+            'unit_of_measurement': 'GBP', 'unit_class': None, 'mean_type': StatisticMeanType.NONE, 'has_sum': True}, rows)
 
     def read_files(cutoff, now):
         folder.mkdir(exist_ok=True)
@@ -131,10 +141,11 @@ async def async_setup_entry(hass, entry):
             if cfg.get('automatic_rate_recovery'):
                 rates_recovery.pending = bool(missing_slots(old['energy'], effective))
             old['reconciliation'] = reconcile(old['energy'],old['sessions'],cutoff)
-            missing = missing_rate_slots(old['energy'], effective)
+            specific = charger_rates(old, cfg.get('allow_adjusted_rates', False))
+            missing = missing_rate_slots(old['energy'], effective, specific)
             _LOGGER.info('Historical energy sync: %d hourly records, %d sessions, %d effective tariff slots, %d missing charging tariff slots',
                          len(old['energy']), len(old['sessions']), len(effective), missing)
-            computed = statistics(old['energy'],effective,old.get('statistic_baselines'))
+            computed = statistics(old['energy'],effective,old.get('statistic_baselines'),specific)
             await store.async_save(old)
             for serial,(energy,cost) in computed.items():
                 for suffix,unit,unit_class,rows in [('energy','kWh','energy',energy),('estimated_cost','GBP',None,cost)]:
@@ -142,6 +153,9 @@ async def async_setup_entry(hass, entry):
                         _LOGGER.warning('Incomplete historical rates; cost statistics not updated (%d missing charging tariff slots across all chargers)', missing)
                         continue
                     async_add_external_statistics(hass,{'statistic_id':f'{DOMAIN}:zappi_{serial}_{suffix}','source':DOMAIN,'name':f'Zappi {serial} {suffix}','unit_of_measurement':unit,'unit_class':unit_class,'mean_type':StatisticMeanType.NONE,'has_sum':True},rows)
+            for serial, rows in supplier_statistics(old).items():
+                if rows is not None:
+                    publish_cost(serial, 'octopus_ev_estimated_cost', rows)
             return {**recovery_result, 'corrected_hours': corrected, 'stored_hours':len(old['energy']),
                     'missing_rate_slots':missing, 'published_cost_series':sum(cost is not None for _,cost in computed.values())}
 
@@ -164,10 +178,10 @@ async def async_setup_entry(hass, entry):
             except Exception:
                 raise HomeAssistantError('Retained Octopus rate history unavailable; existing data is unchanged') from None
             pending, conflicts = recovery_plan(old, observations)
-            before = statistics(old['energy'], effective_rates(old, True), old.get('statistic_baselines'))
+            before = calculated(old)
             candidate = copy.deepcopy(old)
             candidate.setdefault('intelligent_rate_evidence', {}).update(pending)
-            after = statistics(candidate['energy'], effective_rates(candidate, True), candidate.get('statistic_baselines'))
+            after = calculated(candidate)
             def total_cost(computed):
                 return sum(cost[-1]['sum'] for _, cost in computed.values()) if all(cost is not None for _, cost in computed.values()) else None
             previous_cost, revised_cost = total_cost(before), total_cost(after)
@@ -185,6 +199,60 @@ async def async_setup_entry(hass, entry):
                     'eligible_observed_slots': len(observations), 'recoverable_slots': len(pending),
                     'applied_slots': len(pending) if apply else 0,
                     'estimated_saving_gbp': previous_cost - revised_cost if previous_cost is not None and revised_cost is not None else None}
+
+    async def service_import_ev(call):
+        if not cfg.get('confirm_hourly_average') or not cfg.get('allow_adjusted_rates'):
+            raise HomeAssistantError('Confirm hourly energy and accept estimated Intelligent adjusted rates first')
+        apply = call.data.get('apply', False)
+        if apply and not call.data.get('confirm_same_account'):
+            raise HomeAssistantError('Confirm the export belongs to this charger and the configured Octopus import account')
+        filename = call.data['filename']
+        if Path(filename).name != filename or not filename.startswith('octopus-home-ev-') or not filename.endswith('.csv'):
+            raise HomeAssistantError('Choose an octopus-home-ev-*.csv file in the integration CSV folder')
+        async with lock:
+            if sync_state['stopped']:
+                raise HomeAssistantError('Historical integration is stopping')
+            old = copy.deepcopy(await store.async_load() or {})
+            known = {key.split('|')[0] for key in old.get('energy', {})}
+            serial = call.data.get('charger_serial') or (next(iter(known)) if len(known) == 1 else None)
+            if serial not in known:
+                raise HomeAssistantError('Select exactly one charger with imported energy')
+            now = datetime.now(UK)
+            cutoff = datetime.combine(now.date(), time.min, UK).astimezone(timezone.utc)
+            def read_export():
+                source = folder / filename
+                if source.is_symlink() or source.resolve().parent != folder.resolve():
+                    raise ValueError('CSV must be inside the integration folder')
+                if source.stat().st_size > 5 * 1024 * 1024:
+                    raise ValueError('CSV is too large')
+                return parse_export(source.read_bytes(), cutoff)
+            try:
+                records, digest = await hass.async_add_executor_job(read_export)
+            except (OSError, ValueError, UnicodeError):
+                raise HomeAssistantError('Home/EV CSV validation failed; existing data is unchanged') from None
+            candidate, changed = merge_export(old, serial, records, digest, now)
+            before, after = calculated(old), calculated(candidate)
+            source_before, source_after = supplier_statistics(old), supplier_statistics(candidate)
+            def cost_total(computed):
+                cost = computed[serial][1]
+                return cost[-1]['sum'] if cost is not None else None
+            previous_cost, revised_cost = cost_total(before), cost_total(after)
+            published = 0
+            if apply and changed:
+                await store.async_save(candidate)
+                if after[serial][1] is not None and before[serial][1] != after[serial][1]:
+                    publish_cost(serial, 'estimated_cost', after[serial][1]); published += 1
+                if source_after[serial] is not None and source_before.get(serial) != source_after[serial]:
+                    publish_cost(serial, 'octopus_ev_estimated_cost', source_after[serial]); published += 1
+            return {**coverage(old['energy'], charger_rates(candidate, True)),
+                    'status': 'applied' if apply and changed else 'preview' if changed else 'no_change',
+                    'source_sha256': digest, 'source_half_hours': len(records), 'changed_records': changed,
+                    'applied_records': changed if apply else 0, 'published_cost_series': published,
+                    'supplier_series_complete': source_after[serial] is not None,
+                    'source_ev_kwh': sum(row['consumption_kwh'] for row in records.values()),
+                    'source_ev_estimated_cost_gbp': sum(row['cost_gbp'] for row in records.values()),
+                    'prior_zappi_estimated_cost_gbp': previous_cost, 'new_zappi_estimated_cost_gbp': revised_cost,
+                    'zappi_cost_change_gbp': revised_cost - previous_cost if previous_cost is not None and revised_cost is not None else None}
 
     async def service_correct_zeros(call):
         if not cfg.get('confirm_hourly_average'):
@@ -233,6 +301,12 @@ async def async_setup_entry(hass, entry):
                                  schema=vol.Schema({}), supports_response=SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, 'recover_intelligent_rates', service_intelligent_rates,
                                  schema=vol.Schema({vol.Optional('apply', default=False): cv.boolean}),
+                                 supports_response=SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, 'import_octopus_ev_history', service_import_ev,
+                                 schema=vol.Schema({vol.Required('filename'): cv.string,
+                                     vol.Optional('charger_serial'): cv.string,
+                                     vol.Optional('apply', default=False): cv.boolean,
+                                     vol.Optional('confirm_same_account', default=False): cv.boolean}),
                                  supports_response=SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, 'correct_cached_zeros', service_correct_zeros,
                                  schema=vol.Schema({vol.Required('hours'):vol.All(cv.ensure_list,[cv.string]), vol.Optional('charger_serial'):cv.string}),
@@ -310,6 +384,7 @@ async def async_unload_entry(hass,entry):
     hass.services.async_remove(DOMAIN,'download_history')
     hass.services.async_remove(DOMAIN,'recover_rates')
     hass.services.async_remove(DOMAIN,'recover_intelligent_rates')
+    hass.services.async_remove(DOMAIN,'import_octopus_ev_history')
     hass.services.async_remove(DOMAIN,'correct_cached_zeros')
     return True
 

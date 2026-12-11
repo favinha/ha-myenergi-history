@@ -68,7 +68,7 @@ def read_rates(path):
             rates[key] = rate
     return rates
 
-def statistics(ledger, rates, baseline_markers=None):
+def statistics(ledger, rates, baseline_markers=None, charger_rates=None):
     groups = {}
     for key, kwh in ledger.items():
         serial, ts = key.split('|')
@@ -91,8 +91,9 @@ def statistics(ledger, rates, baseline_markers=None):
         for t, kwh in rows:
             total += kwh
             energy.append({'start': t, 'sum': total})
-            a = rates.get(t.isoformat())
-            b = rates.get((t + timedelta(minutes=30)).isoformat())
+            a = (charger_rates or {}).get(serial + '|' + t.isoformat(), rates.get(t.isoformat()))
+            second = (t + timedelta(minutes=30)).isoformat()
+            b = (charger_rates or {}).get(serial + '|' + second, rates.get(second))
             if kwh and (a is None or b is None):
                 complete = False
             if complete:
@@ -236,7 +237,7 @@ def merge_rate_snapshot(base, adjusted, items, cutoff, *, fill_only=False):
             target[key] = rate
 
 
-def missing_rate_slots(ledger, rates):
+def missing_rate_slots(ledger, rates, charger_rates=None):
     """Count distinct uncovered half-hour slots with nonzero charger usage."""
     missing = set()
     for key, kwh in ledger.items():
@@ -244,6 +245,6 @@ def missing_rate_slots(ledger, rates):
             continue
         t = datetime.fromisoformat(key.split('|', 1)[1])
         for slot in (t, t + timedelta(minutes=30)):
-            if slot.isoformat() not in rates:
+            if slot.isoformat() not in rates and key.split('|', 1)[0] + '|' + slot.isoformat() not in (charger_rates or {}):
                 missing.add(slot.isoformat())
     return len(missing)

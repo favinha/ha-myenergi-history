@@ -1,18 +1,30 @@
-# myenergi Historical Energy — v0.3.0a3 development
+# myenergi Historical Energy — v0.3.0a4 development
 
 **Development preview: opt-in automatic portal downloads, private sign-in and CSV imports.**
 Read-only historical energy and estimated costs for owned UK Zappi chargers.
 Charging controls and device API keys are unchanged.
 
-## Current follow-up: retained Intelligent discounts
+## Current follow-up: supplier EV price history
+
+Version **0.3.0a4** imports reviewed Octopus **My home & EV data** CSV estimates.
+It uses EV-specific prices only where supplier EV consumption is positive, retains
+peak charging prices, preserves Zappi energy/manual prices, and publishes the
+supplier's own estimated EV cost separately. Preview is read-only; importing
+requires explicit account/charger confirmation. See [the CSV guide and validation](docs/octopus-ev-csv.md).
+The suite has 160 checks, with real-export acceptance in isolated HA 2026.12.1.
+Supplier and Zappi amounts remain estimates on different consumption bases;
+neither is added again to household grid costs. Further supplier exports use the
+explicit import action; automatic myenergi downloads continue independently.
+
+## Earlier follow-up: retained Intelligent discounts
 
 Version **0.3.0a3** adds preview and explicit recovery of retained post-interval
 Intelligent price observations. It excludes forecasts and completed-dispatch
 guesses, preserves energy history, and passed 151 local checks plus isolated HA
 restart/replay acceptance. See [the evidence requirements and results](docs/intelligent-discounts.md).
-The read-only live audit found no additional eligible prices; the two supported
-discounts were already applied. Live remains on 0.3.0a2 while a supplier-issued
-historical source is investigated.
+The initial read-only live audit found no additional eligible retained prices;
+the supported discounts were already applied. The later supplier CSV investigation
+above provides a separate historical source.
 
 ## Current follow-up: charging costs and reviewed corrections
 
