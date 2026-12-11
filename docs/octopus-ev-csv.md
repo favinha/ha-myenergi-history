@@ -105,8 +105,17 @@ The real-account CSV was validated privately and exercised in isolated HA
 known synthetic fallback price, not a claim about the account's actual base
 tariff. Supplier costs match the export directly; Zappi prices match an independent
 half-hour calculation. All original energy rows and ledger fields remain intact.
-Process-restart and normal-sync replay are checked before deployment. Private
-account-specific coverage, totals and deployment evidence stay in the local report.
+Process-restart and normal-sync replay passed in isolation. A subsequent live
+update was completed after an encrypted settings/history backup and a separate
+private ledger/statistics snapshot. Every installed source file matched the tested
+commit; configuration validation and startup passed. The live checks confirmed
+identical original energy rows, preserved statistic IDs/timestamps, unchanged
+energy/session/correction/manual-rate data and unchanged Energy preferences. An
+independent half-hour calculation matched both published costs. Reimporting both
+files wrote nothing, and an integration reload preserved the statistics digest.
+The charging dashboard now distinguishes Zappi estimates from the supplier EV
+estimate and states the imported coverage dates. Private account-specific coverage,
+totals and deployment evidence stay in the local report.
 
 No new credentials, dispatch-control calls or automatic authenticated supplier
 export endpoint are introduced. Exports are obtained through the signed-in UI.
