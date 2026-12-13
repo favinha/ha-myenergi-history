@@ -99,7 +99,7 @@ class GridSummary:
                 meta = metadata.get(settings[key], (None, {}))[1]
                 if not meta.get('has_sum') or meta.get('unit_of_measurement') != ('kWh' if key.endswith('energy') else 'GBP'):
                     raise HomeAssistantError('Grid inputs need recorded cumulative energy in kWh and costs in GBP')
-            rows = statistics_during_period(self.hass, start-HOUR, end, ids, 'hour', None, {'sum'})
+            rows = statistics_during_period(self.hass, start-HOUR, end, ids, 'hour', {'energy': 'kWh'}, {'sum', 'change'})
             return {key: rows.get(settings[key], []) for key in SOURCE_KEYS}
         return await recorder.async_add_executor_job(read)
 

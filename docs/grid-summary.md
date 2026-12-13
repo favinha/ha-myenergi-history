@@ -48,7 +48,11 @@ When both historical values arrive, they replace the provisional pair and all
 following cumulative sums are recomputed in the two new series. A missing cost
 does not get paired with energy from a different source. Accepted historical
 values are retained if an upstream series becomes unavailable. Missing hours are
-omitted and reported, rather than fabricated as zeros. The current incomplete
+omitted and reported, rather than fabricated as zeros. Historical changes use
+Recorder's existing Energy API semantics, preserving the first-ever supplier
+hour and the resumed source's change after a gap. Live counter differences
+still require adjacent hours, so a live outage cannot become a single-hour
+spike. The current incomplete
 hour is excluded; Energy therefore follows Recorder's hourly cadence.
 
 The complete derived ledger is retained privately across restarts. Automatic
@@ -98,3 +102,11 @@ The separate live solar source correction was backed up and verified against
 recorded production without rewriting statistics. **The combined grid code has
 not been deployed live**; live grid import continues to use its original delayed
 historical source until a separate deployment is authorized.
+
+The live deployment preflight found first-ever and sparse supplier boundaries
+absent from the original two-day test sample. Version **0.3.0a10** adds regression
+coverage using the real HA 2026.12.2 Recorder API and preserves the original
+Energy display changes at those boundaries. The suite now has **253 checks**:
+91 pure calculations, 159 fixture checks and three current-release Recorder/
+lifecycle checks. Historical gaps are still reported; live fallback can fill
+only hours with adjacent recorded energy and cost counters.

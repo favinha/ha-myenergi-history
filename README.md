@@ -1,4 +1,4 @@
-# myenergi Historical Energy — v0.3.0a9 development
+# myenergi Historical Energy — v0.3.0a10 development
 
 **Development preview: opt-in automatic portal downloads, private sign-in and CSV imports.**
 Read-only historical energy and estimated costs for owned UK Zappi chargers.
@@ -6,16 +6,17 @@ Charging controls and device API keys are unchanged.
 
 ## Current follow-up: solar and grid Summary
 
-Version **0.3.0a9** adds an optional, separate grid import history that uses live
+Version **0.3.0a10** adds an optional, separate grid import history that uses live
 energy/cost pairs provisionally until the historical supplier pairs arrive.
 It preserves the original source statistics and refreshes from local Recorder
 every five minutes. A diagnostic status sensor flags provisional, missing,
 stale or failed coverage. Preview is the default; publishing requires matching
 meter confirmation and does not change Energy settings. See the
 [solar source correction and grid history guide](docs/grid-summary.md).
-The grid feature passed 251 automated checks and isolated HA 2026.12.2 scheduled
+The grid feature passed 253 automated checks and isolated HA 2026.12.2 scheduled
 refresh/restart validation. It is disabled by default and is not deployed live.
-Earlier dated sections describe prior
+The boundary follow-up preserves first-ever and sparse historical Energy API
+changes, while live counters still require adjacent hours. Earlier dated sections describe prior
 releases.
 
 ## Earlier follow-up: supplier EV price history

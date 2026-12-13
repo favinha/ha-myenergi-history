@@ -132,6 +132,7 @@ async def test_recorder_adapter_checks_units_and_reads_only_selected_statistics(
          patch('custom_components.myenergi_history.grid_summary.statistics_during_period', return_value=rows) as read:
         assert await monitor._read_sources(SETTINGS, START, NOW) == sources()
         assert read.call_args.args[1:5] == (START-timedelta(hours=1), NOW, {SETTINGS[k] for k in SOURCE_KEYS}, 'hour')
+        assert read.call_args.args[5:] == ({'energy': 'kWh'}, {'sum', 'change'})
         metadata[SETTINGS['live_energy']][1]['unit_of_measurement'] = 'Wh'
         with pytest.raises(HomeAssistantError, match='kWh'):
             await monitor._read_sources(SETTINGS, START, NOW)

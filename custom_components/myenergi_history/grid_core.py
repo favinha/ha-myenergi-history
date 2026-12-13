@@ -11,9 +11,10 @@ def _number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def increments(rows, *, nonnegative):
-    """Counter differences need adjacent valid hours; gaps never become spikes."""
+def increments(rows, *, nonnegative, recorded_changes=False):
+    """Keep historical Energy API changes; live counters need adjacent hours."""
     points = {}
+    changes = {}
     for row in rows:
         stamp, value = row.get('start'), row.get('sum')
         if not _number(stamp) or stamp % 3600 or not _number(value):
@@ -21,14 +22,20 @@ def increments(rows, *, nonnegative):
         if stamp in points and points[stamp] != value:
             raise ValueError('Conflicting hourly source statistics')
         points[stamp] = value
+        if recorded_changes and 'change' in row:
+            changes[stamp] = row['change']
     result = {}
     for stamp, value in sorted(points.items()):
-        previous = points.get(stamp - 3600)
-        if previous is None:
+        if stamp in changes:
+            change = changes[stamp]
+        else:
+            previous = points.get(stamp - 3600)
+            if previous is None:
+                continue
+            change = value - previous
+        if not _number(change):
             continue
-        change = round(value - previous, 12)
-        if not math.isfinite(change):
-            continue
+        change = round(change, 12)
         if nonnegative and change < 0:
             continue
         result[datetime.fromtimestamp(stamp, UTC).isoformat()] = change
@@ -43,7 +50,8 @@ def merge_hours(previous, sources, start, end):
     exactly one pair, so overlapping upstream statistics cannot double count.
     """
     result = copy.deepcopy(previous)
-    values = {name: increments(sources.get(name, []), nonnegative=name.endswith('energy'))
+    values = {name: increments(sources.get(name, []), nonnegative=name.endswith('energy'),
+                               recorded_changes=name.startswith('historical'))
               for name in ('historical_energy', 'historical_cost', 'live_energy', 'live_cost')}
     stamp = start
     while stamp < end:

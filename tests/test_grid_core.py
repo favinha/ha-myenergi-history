@@ -26,6 +26,23 @@ def counter(values):
 
 
 class GridCore(unittest.TestCase):
+    def test_historical_recorder_changes_preserve_first_hour_and_sparse_source_boundary(self):
+        # Recorder's Energy API starts a new statistic from zero and uses the
+        # last recorded sum across a sparse external-history boundary.
+        end = START+timedelta(hours=4)
+        energy = [{'start': START.timestamp(), 'sum': 4.942, 'change': 4.942},
+                  {'start': (START+timedelta(hours=3)).timestamp(), 'sum': 9.409, 'change': 4.467}]
+        cost = [{'start': START.timestamp(), 'sum': .3267, 'change': .3267},
+                {'start': (START+timedelta(hours=3)).timestamp(), 'sum': .62172, 'change': .29502}]
+        hours = grid.merge_hours({}, {'historical_energy': energy, 'historical_cost': cost}, START, end)
+        self.assertEqual(len(hours), 2)
+        self.assertAlmostEqual(grid.statistics(hours, START)[0][-1]['sum'], 9.409)
+        self.assertAlmostEqual(grid.statistics(hours, START)[1][-1]['sum'], .62172)
+        # Live meter counters still need adjacent hours even if Recorder
+        # supplies a change spanning a gap.
+        live = grid.merge_hours({}, {'live_energy': energy, 'live_cost': cost}, START, end)
+        self.assertFalse(live)
+
     def test_uk_clock_change_keeps_each_of_25_utc_hours_once(self):
         uk = ZoneInfo('Europe/London')
         start = datetime(2026, 10, 25, tzinfo=uk).astimezone(timezone.utc)
