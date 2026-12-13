@@ -25,6 +25,7 @@ from .intelligent import effective_rates, recovery_plan, retained_observations
 from .octopus_csv import parse_export, merge_export, charger_rates, supplier_statistics, coverage
 from .octopus_ev import EVHistoryDownloads, EVHistoryError
 from .ev_status import EVStatusMonitor
+from .ev_notifications import EVHistoryNotifications
 from .rate_recovery import RateRecoveryError
 from .portal import PortalAuthError, PortalError
 from .core import UK, read_usage, read_rates, statistics, read_sessions, reconcile, merge_rate_snapshot, missing_rate_slots
@@ -436,6 +437,10 @@ async def async_setup_entry(hass, entry):
     sync_state['status_monitor'] = status_monitor
     hass.data.setdefault(_SYNC_RUNTIME, {})[entry.entry_id] = sync_state
     await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
+    notifications = EVHistoryNotifications(hass, entry.entry_id, status_monitor)
+    sync_state['ev_notifications'] = notifications
+    await notifications.async_start()
+    entry.async_on_unload(notifications.async_stop)
     return True
 
 async def async_unload_entry(hass,entry):
@@ -444,6 +449,7 @@ async def async_unload_entry(hass,entry):
     runtime = hass.data.get(_SYNC_RUNTIME, {}).pop(entry.entry_id, None)
     if runtime:
         runtime['stopped'] = True
+        runtime['ev_notifications'].async_stop()
         runtime['rate_recovery'].stopped = True
         await runtime['ev_downloads'].async_close()
         await runtime['downloads'].async_close()

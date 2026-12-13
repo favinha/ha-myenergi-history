@@ -1,10 +1,11 @@
 {
   "domain": "myenergi_history",
   "name": "myenergi Historical Energy",
-  "version": "0.3.0a6",
+  "version": "0.3.0a7",
   "documentation": "https://github.com/favinha/ha-myenergi-history",
   "dependencies": [
-    "recorder"
+    "recorder",
+    "persistent_notification"
   ],
   "codeowners": [
     "@favinha"

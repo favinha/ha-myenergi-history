@@ -205,8 +205,10 @@ same-home option after checking the import-meter binding and backing up.
 [Schedule, preview, preservation and compatibility limits](docs/automatic-octopus-ev-history.md).
 
 
-## EV download status — 0.3.0a6
+## EV download status and notifications — 0.3.0a7
 
 A local diagnostic sensor and [dashboard card](examples/octopus-ev-status-card.yaml)
 show the latest complete Octopus EV day, last successful check and clear failure
-or stale-data warnings. [Thresholds, preservation and tests](docs/octopus-ev-status.md).
+or stale-data warnings. A persistent Home Assistant notification appears for
+failed or stale downloads and clears when both warnings have cleared.
+[Thresholds, notification behaviour, preservation and tests](docs/octopus-ev-status.md).

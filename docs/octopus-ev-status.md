@@ -1,4 +1,4 @@
-# Octopus EV download status — 0.3.0a6
+# Octopus EV download status and notifications — 0.3.0a7
 
 The diagnostic sensor `sensor.octopus_ev_history_status` reads local download
 history. It makes no provider requests and writes no imported energy, prices or
@@ -41,10 +41,37 @@ charging-energy or cost series. Existing external statistic IDs/timestamps,
 manual prices, energy corrections, sessions and Energy preferences are preserved.
 This addition does not change the automatic recovery schedule or authentication.
 
+## Home Assistant notifications
+
+Failed or stale automatic EV downloads produce one persistent notification in
+Home Assistant's notification panel. It names the problem and latest complete UK
+day, without account/device identifiers or raw provider errors. Failure and stale
+warnings share one entry-specific notification ID: a failure that recovers while
+data is still overdue becomes a stale warning, rather than disappearing early.
+The notification clears when neither warning remains, or automatic EV downloads
+are disabled. Waiting for supplier data within the existing grace periods is not
+an alert. Recovery does not create a separate success notification.
+
+A local watchdog evaluates the same health as the card once a minute, even when
+the diagnostic sensor is disabled or the downloader stops updating. It contacts
+no provider and writes no imported ledger or statistics. Warnings are evaluated
+at integration setup and within a minute of later changes. A restart recreates a
+warning if the underlying problem remains. Reload/unload cancels the watchdog
+and removes only this integration entry's notification.
+
+Unchanged warning content is not republished every minute. If you dismiss it
+manually, it stays dismissed until its warning content changes, a new incident
+occurs after recovery, or the integration reloads/restarts. Other Home Assistant
+notifications are untouched. These are frontend persistent notifications, not
+mobile push, email or SMS. No additional automation configuration is needed.
+
+Uses Home Assistant's [persistent notification integration](https://www.home-assistant.io/integrations/persistent_notification/)
+with a stable notification ID and targeted dismissal.
+
 ## Validation
 
-The full local suite passes **216 checks**: 81 pure/parser/transport checks,
-133 HA fixture checks and two HA 2026.12.1 storage/lifecycle checks. Status tests
+The full local suite passes **220 checks**: 81 pure/parser/transport checks,
+137 HA fixture checks and two HA 2026.12.1 storage/lifecycle checks. Status tests
 cover exact deadline boundaries, normal supplier lag, UK clock changes, partial
 coverage, simultaneous failure/staleness, disabled/unavailable states, redaction,
 storage errors, a real registered sensor, reload identity and no statistic writes.
@@ -55,6 +82,12 @@ disabled scenarios. These are synthetic diagnostic views; the original price
 ledger is never changed. Restart persistence and recovery are checked against
 real Recorder, and the browser preview confirms the stock card renders. Private
 reports retain the instance-specific preservation and deployment evidence.
+
+Notification tests use Home Assistant's real notification dispatcher and exercise
+failure/stale transitions, simultaneous failure and staleness, recovery, normal
+supplier waiting, disabled downloads, duplicate suppression, manual dismissal,
+restart recreation, watchdog operation without a sensor and unload cleanup.
+They assert unrelated notifications, imported prices and statistics are retained.
 
 Entity implementation follows Home Assistant's [sensor entity](https://contributors.home-assistant.io/core/entities/sensor/)
 and [config-entry platform lifecycle](https://contributors.home-assistant.io/core/integrations/config-entries/) interfaces.
