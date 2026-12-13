@@ -19,6 +19,7 @@ UTC = timezone.utc
 UK = ZoneInfo('Europe/London')
 HALF = timedelta(minutes=30)
 STATE = 'octopus_ev_downloads'
+NORMALIZER_REVISION = 'csv_mixed_ev_v1'
 LOW = ('EV Low Rate', 'CONSUMPTION_CHARGE_EV_DEVICE_OFF_PEAK_', 'OFF_PEAK_EV')
 PEAK = ('EV Standard Rate', 'CONSUMPTION_CHARGE_EV_DEVICE_PEAK_', 'PEAK_EV')
 FIELDS = '''edges { node { unit ... on IntervalMeasurementType {
@@ -99,8 +100,15 @@ def _ev_row(node):
         values.append((energy, money / 100, price / 100))
     active = [v for v in values if v[0] > 0]
     if len(active) > 1:
-        raise ValueError  # Never choose one of two simultaneous price allocations.
-    energy, cost, price = active[0] if active else (Decimal(0), Decimal(0), None)
+        # The supplier's Home & EV CSV selects the off-peak allocation when its
+        # cost is nonzero, otherwise the peak allocation. Both groups above must
+        # validate, including the unselected group. Do not invent a blended rate.
+        selected = next((v for v in values if v[1] != 0), None)
+        if selected is None:
+            raise ValueError  # Two positive, zero-cost allocations remain ambiguous.
+    else:
+        selected = active[0] if active else (Decimal(0), Decimal(0), None)
+    energy, cost, price = selected
     result = {'consumption_kwh': float(energy), 'cost_gbp': float(cost),
               'gbp_per_kwh': float(price) if price is not None else None}
     if any(v is not None and not math.isfinite(v) for v in result.values()):
@@ -217,7 +225,15 @@ class EVHistoryDownloads:
             records, digest = cache[3:]
             state.setdefault('last_attempt', datetime.fromtimestamp(cache[2], UK).isoformat())
         else:
-            if now.timestamp() < max(self.next_request, state.get('retry_after', 0)):
+            retry_after = state.get('retry_after', 0)
+            if state.get('status') == 'failed' and state.get('normalizer_revision') != NORMALIZER_REVISION:
+                # Retry an old parser rejection once with the corrected parser,
+                # retaining the minimum request spacing and transport backoff.
+                try:
+                    retry_after = min(retry_after, aware(state['last_attempt']).timestamp() + 61)
+                except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+                    pass
+            if now.timestamp() < max(self.next_request, retry_after):
                 return candidate, {**report, 'status': 'retry_later'}
             # Follow the portal's noon padding; discounts may depend on adjacent readings.
             start = datetime.combine(day - timedelta(days=1), time(12), UK)
@@ -227,7 +243,8 @@ class EVHistoryDownloads:
                          'utilityFilters': [{'electricityFilters': filters}],
                          'modelledUtilityFilters': [{'electricityFilters': {**filters, 'modelledSubMeterReadings': True}}]}
             self.next_request = now.timestamp() + 61
-            state.update(binding_sha256=scope, last_attempt=now.isoformat(), retry_after=self.next_request)
+            state.update(binding_sha256=scope, last_attempt=now.isoformat(), retry_after=self.next_request,
+                         normalizer_revision=NORMALIZER_REVISION)
             self.active = asyncio.current_task()
             try:
                 async with asyncio.timeout(45):
@@ -253,6 +270,7 @@ class EVHistoryDownloads:
         delay = 21600 if (today - day).days <= 3 else 86400
         state.setdefault('days', {})[day.isoformat()] = {'checked_at': now.timestamp(), 'retry_after': now.timestamp() + delay, 'complete': True}
         state.update(binding_sha256=scope, status='complete', last_success=now.isoformat(),
+                     normalizer_revision=NORMALIZER_REVISION,
                      last_completed_day=max(day.isoformat(), state.get('last_completed_day', day.isoformat())),
                      retry_after=max(state.get('retry_after', 0), self.next_request))
         # Bound retry bookkeeping independently of provenance retained with the prices.

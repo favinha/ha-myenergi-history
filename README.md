@@ -212,3 +212,10 @@ show the latest complete Octopus EV day, last successful check and clear failure
 or stale-data warnings. A persistent Home Assistant notification appears for
 failed or stale downloads and clears when both warnings have cleared.
 [Thresholds, notification behaviour, preservation and tests](docs/octopus-ev-status.md).
+
+## Mixed EV allocation recovery — 0.3.0a8
+
+Completed days containing both discounted and standard EV allocations now follow
+the verified Octopus CSV selection without rejecting the whole day. Both groups
+remain validated, and old parser failures receive one bounded retry.
+[Cause, export semantics, preservation and tests](docs/octopus-ev-response-recovery.md).

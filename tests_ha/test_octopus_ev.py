@@ -62,7 +62,7 @@ def test_complete_uk_days_and_dst(day,count):
     assert sum(v['gbp_per_kwh'] is not None for v in records.values())==1
 
 
-@pytest.mark.parametrize('fault',['gap','pagination','modelled_pagination','currency','unit','arithmetic','nan','boolean','timezone','duration','two_prices','missing_EV','duplicate','wrong_point','errors','modelled_invalid'])
+@pytest.mark.parametrize('fault',['gap','pagination','modelled_pagination','currency','unit','arithmetic','nan','boolean','timezone','duration','duplicate_EV','missing_EV','duplicate','wrong_point','errors','modelled_invalid'])
 def test_invalid_or_partial_source_never_becomes_a_discount(fault):
     r=response();p=prop(r);n=node(r);s=n['metaData']['statistics'][0]
     if fault=='gap':p['measurements']['edges'].pop()
@@ -75,7 +75,7 @@ def test_invalid_or_partial_source_never_becomes_a_discount(fault):
     elif fault=='boolean':s['value']=True
     elif fault=='timezone':n['startAt']='2026-12-08T00:00:00'
     elif fault=='duration':n['durationInSeconds']=3600
-    elif fault=='two_prices':n['metaData']['statistics'][1].update(value='1',costInclTax={'costCurrency':'GBP','estimatedAmount':'36','pricePerUnit':{'amount':'36'}})
+    elif fault=='duplicate_EV':n['metaData']['statistics'].append(copy.deepcopy(s))
     elif fault=='missing_EV':n['metaData']['statistics'].pop()
     elif fault=='duplicate':
         x=copy.deepcopy(p['measurements']['edges'][0]);x['node']['unit']='wh';p['measurements']['edges'].append(x)
@@ -94,6 +94,50 @@ def test_modelled_statistics_are_authoritative_and_free_charging_is_valid():
     records,_=normalize(r,POINT,DAY)
     assert records[bounds(DAY)[0].isoformat()]['gbp_per_kwh']==0
     assert records[bounds(DAY)[0].isoformat()]['consumption_kwh']==2
+
+
+@pytest.mark.parametrize('modelled',[False,True])
+@pytest.mark.parametrize('off_peak_price,expected_energy,expected_cost,expected_price',[
+    ('6',1,.06,.06), ('0',3,1.08,.36), ('-2',1,-.02,-.02),
+])
+def test_mixed_ev_allocations_follow_verified_supplier_csv_selection(
+        modelled,off_peak_price,expected_energy,expected_cost,expected_price):
+    # Synthetic equivalent of the real failure: two independently valid EV
+    # allocations in one half-hour. The supplier CSV prefers a nonzero off-peak
+    # cost, otherwise a nonzero peak cost. It does not export their weighted sum.
+    r=response();n=node(r)
+    n['metaData']['statistics']=[
+        {'label':'EV Low Rate','type':'CONSUMPTION_COST','value':'1',
+         'costInclTax':{'costCurrency':'GBP','estimatedAmount':off_peak_price,
+                       'pricePerUnit':{'amount':off_peak_price}}},
+        {'label':'EV Standard Rate','type':'CONSUMPTION_COST','value':'3',
+         'costInclTax':{'costCurrency':'GBP','estimatedAmount':'108',
+                       'pricePerUnit':{'amount':'36'}}},
+    ]
+    if modelled:
+        prop(r)['modelledMeasurements']['edges']=[copy.deepcopy(prop(r)['measurements']['edges'][0])]
+        n['metaData']['statistics']=response()['data']['account']['properties'][0]['measurements']['edges'][0]['node']['metaData']['statistics']
+    records,_=normalize(r,POINT,DAY)
+    assert records[bounds(DAY)[0].isoformat()]=={
+        'consumption_kwh':expected_energy,'cost_gbp':expected_cost,'gbp_per_kwh':expected_price}
+
+
+@pytest.mark.parametrize('fault',['currency','arithmetic','unit_price','negative_energy'])
+def test_unselected_peak_allocation_is_still_validated(fault):
+    r=response();p=node(r)['metaData']['statistics'][1]
+    p.update(value='1',costInclTax={'costCurrency':'GBP','estimatedAmount':'36','pricePerUnit':{'amount':'36'}})
+    if fault=='currency':p['costInclTax']['costCurrency']='EUR'
+    elif fault=='arithmetic':p['costInclTax']['estimatedAmount']='999'
+    elif fault=='unit_price':p['costInclTax']['pricePerUnit']['amount']='NaN'
+    else:p['value']='-1'
+    with pytest.raises(EVHistoryError):normalize(r,POINT,DAY)
+
+
+def test_two_positive_zero_cost_allocations_remain_ambiguous():
+    r=response()
+    for item in node(r)['metaData']['statistics']:
+        item.update(value='1',costInclTax={'costCurrency':'GBP','estimatedAmount':'0','pricePerUnit':{'amount':'0'}})
+    with pytest.raises(EVHistoryError):normalize(r,POINT,DAY)
 
 
 @pytest.mark.asyncio
@@ -139,6 +183,29 @@ async def test_missing_days_and_errors_preserve_prices_and_backoff(hass):
     assert deferred['octopus_ev_records']==saved['octopus_ev_records']
     _,report=await EVHistoryDownloads(hass,ENTITY).async_prepare(deferred,NOW+timedelta(minutes=13),day=DAY)
     assert report['status']=='retry_later'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('status,revision,age,retries',[
+    ('failed',None,120,True), ('failed',None,30,False),
+    ('deferred',None,120,False), ('failed','csv_mixed_ev_v1',120,False),
+])
+async def test_parser_upgrade_retries_old_validation_failure_once_with_minute_spacing(
+        hass,status,revision,age,retries):
+    client=connect(hass);original=ledger()
+    original[STATE]={'status':status,'last_attempt':(NOW-timedelta(seconds=age)).isoformat(),
+                     'retry_after':NOW.timestamp()+3600}
+    if revision:original[STATE]['normalizer_revision']=revision
+    saved,report=await EVHistoryDownloads(hass,ENTITY).async_prepare(original,NOW,day=DAY)
+    assert client.async_run_graphql_query.await_count==int(retries)
+    if retries:
+        assert report['status']=='downloaded' and saved[STATE]['normalizer_revision']=='csv_mixed_ev_v1'
+        # A new validation failure is not repeatedly exempted from its backoff.
+        saved[STATE].update(status='failed',retry_after=NOW.timestamp()+3600)
+        _,again=await EVHistoryDownloads(hass,ENTITY).async_prepare(saved,NOW+timedelta(minutes=2),day=DAY)
+        assert again['status']=='retry_later' and client.async_run_graphql_query.await_count==1
+    else:
+        assert report['status']=='retry_later' and saved==original
 
 
 @pytest.mark.asyncio
@@ -192,6 +259,42 @@ async def test_public_action_preview_cost_only_apply_replay_and_reload(hass,free
             await integration.async_setup_entry(hass,entry)
             replay=await run(apply=True,confirm_same_account=True)
             assert replay['status'] in ('retry_later','no_change') and add.call_count==count
+        finally:
+            await integration.async_unload_entry(hass,entry);await entry._async_process_on_unload(hass)
+
+
+@pytest.mark.asyncio
+async def test_mixed_allocation_recovery_preserves_existing_csv_prices_and_statistics(hass,freezer):
+    freezer.move_to(NOW)
+    client=connect(hass);manager=EVHistoryDownloads(hass,ENTITY)
+    original,_=await manager.async_prepare(ledger(),NOW-timedelta(hours=2),day=DAY)
+    original[STATE].update(status='failed',retry_after=NOW.timestamp()-1)
+    # Same CSV-selected allocation, with a newly present peak allocation. The
+    # rejected response must recover without repricing previously imported CSV.
+    mixed=response();node(mixed)['metaData']['statistics'][1].update(
+        value='1',costInclTax={'costCurrency':'GBP','estimatedAmount':'36','pricePerUnit':{'amount':'36'}})
+    client.async_run_graphql_query.return_value=mixed
+    store=Store(hass,1,'myenergi_history');await store.async_save(copy.deepcopy(original))
+    entry=MockConfigEntry(domain='myenergi_history',data={'confirm_hourly_average':True,
+          'allow_adjusted_rates':True,'octopus_rate_entity':ENTITY});entry.add_to_hass(hass)
+    with patch.object(integration,'async_add_external_statistics') as publish:
+        await integration.async_setup_entry(hass,entry)
+        try:
+            runtime=hass.data[integration._SYNC_RUNTIME][entry.entry_id]
+            monitor=runtime['status_monitor'];monitor.enabled=True
+            assert (await monitor.async_snapshot(NOW))['failed']
+            preview=await hass.services.async_call('myenergi_history','download_octopus_ev_history',
+                {'day':DAY.isoformat()},blocking=True,return_response=True)
+            assert preview['status']=='no_change' and preview['source_half_hours']==48
+            assert await store.async_load()==original
+            result=await hass.services.async_call('myenergi_history','download_octopus_ev_history',
+                {'day':DAY.isoformat(),'apply':True,'confirm_same_account':True},blocking=True,return_response=True)
+            assert result['status']=='no_change' and result['published_cost_series']==0
+            saved=await Store(hass,1,'myenergi_history').async_load()
+            assert saved[STATE]['status']=='complete'
+            assert all(saved[k]==v for k,v in original.items() if k!=STATE)
+            assert not (await monitor.async_snapshot(NOW))['failed']
+            publish.assert_not_called()
         finally:
             await integration.async_unload_entry(hass,entry);await entry._async_process_on_unload(hass)
 

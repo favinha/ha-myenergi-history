@@ -111,3 +111,7 @@ Version 0.3.0a6 adds a [read-only download status sensor and card](octopus-ev-st
 including separate supplier-pending, failure and stale-data states. Unsupported
 or invalid source responses now report `failed`; valid incomplete days remain
 `pending`. Both retain existing prices.
+
+Version 0.3.0a8 supports valid mixed EV allocations using the verified supplier
+CSV selection, with a bounded retry for failures from the earlier parser.
+[Response recovery and its export semantics](octopus-ev-response-recovery.md).

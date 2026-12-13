@@ -1,4 +1,4 @@
-# Octopus EV download status and notifications — 0.3.0a7
+# Octopus EV download status and notifications — 0.3.0a8
 
 The diagnostic sensor `sensor.octopus_ev_history_status` reads local download
 history. It makes no provider requests and writes no imported energy, prices or
@@ -70,8 +70,8 @@ with a stable notification ID and targeted dismissal.
 
 ## Validation
 
-The full local suite passes **220 checks**: 81 pure/parser/transport checks,
-137 HA fixture checks and two HA 2026.12.1 storage/lifecycle checks. Status tests
+The full local suite passes **236 checks**: 81 pure/parser/transport checks,
+153 HA fixture checks and two HA 2026.12 storage/lifecycle checks. Status tests
 cover exact deadline boundaries, normal supplier lag, UK clock changes, partial
 coverage, simultaneous failure/staleness, disabled/unavailable states, redaction,
 storage errors, a real registered sensor, reload identity and no statistic writes.
