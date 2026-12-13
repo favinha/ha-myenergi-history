@@ -1,6 +1,54 @@
 sync:
   name: Synchronise historical Zappi energy
   description: Import CSV files and cached history, read Octopus rates and update historical statistics. Also fetch a bounded history batch when automatic downloads are enabled.
+configure_grid_summary:
+  name: Configure combined grid history
+  description: Preview a separate grid import series using matched historical energy/cost pairs, with provisional live pairs for missing hours. Apply enables local five-minute refreshes. Does not change the Energy dashboard or original statistics. All four inputs must measure the same import meter.
+  fields:
+    historical_energy:
+      name: Historical import energy statistic
+      selector:
+        text: {}
+    historical_cost:
+      name: Historical import cost statistic
+      selector:
+        text: {}
+    live_energy:
+      name: Live import energy sensor
+      selector:
+        entity:
+          domain: sensor
+    live_cost:
+      name: Live import total-cost sensor
+      selector:
+        entity:
+          domain: sensor
+    from_date:
+      name: First UK date to include
+      description: Start at the earliest required history date. Initial coverage is limited to 366 days. Source bindings and start date are retained after publishing.
+      selector:
+        date: {}
+    apply:
+      name: Apply and save settings
+      default: false
+      selector:
+        boolean: {}
+    confirm_same_meter:
+      name: Confirm all four sources measure the same import meter
+      default: false
+      selector:
+        boolean: {}
+    enabled:
+      name: Enable automatic refreshes
+      default: true
+      selector:
+        boolean: {}
+    full_refresh:
+      name: Recheck the complete configured history
+      description: Normally only the last seven days are reread. Use this for older supplier corrections.
+      default: false
+      selector:
+        boolean: {}
 download_history:
   name: Download myenergi history
   description: Fetch up to seven UTC days using the saved portal session, then import validated history. Initial coverage is 90 UK dates; later runs overlap seven dates. Can return progress and gap counts. Requires hourly energy confirmation.

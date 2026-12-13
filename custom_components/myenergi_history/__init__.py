@@ -26,6 +26,7 @@ from .octopus_csv import parse_export, merge_export, charger_rates, supplier_sta
 from .octopus_ev import EVHistoryDownloads, EVHistoryError
 from .ev_status import EVStatusMonitor
 from .ev_notifications import EVHistoryNotifications
+from .grid_summary import GridSummary, SERVICE_SCHEMA as GRID_SERVICE_SCHEMA
 from .rate_recovery import RateRecoveryError
 from .portal import PortalAuthError, PortalError
 from .core import UK, read_usage, read_rates, statistics, read_sessions, reconcile, merge_rate_snapshot, missing_rate_slots
@@ -51,6 +52,9 @@ async def async_setup_entry(hass, entry):
     ev_downloads = EVHistoryDownloads(hass, cfg.get('octopus_rate_entity'))
     status_monitor = EVStatusMonitor(hass, entry.entry_id, store, cfg.get('automatic_octopus_ev_history'))
     await status_monitor.async_initialize()
+    grid_summary = GridSummary(hass)
+    await grid_summary.async_initialize()
+    entry.async_on_unload(grid_summary.async_stop)
     lock = asyncio.Lock()
     sync_state = {'downloads': downloads, 'lock': lock, 'stopped': False}
 
@@ -168,6 +172,9 @@ async def async_setup_entry(hass, entry):
 
     async def service_recover_rates(call):
         return await sync(recover_rates=True)
+
+    async def service_grid_summary(call):
+        return await grid_summary.async_configure(call.data)
 
     async def service_intelligent_rates(call):
         if not cfg.get('confirm_hourly_average') or not cfg.get('allow_adjusted_rates'):
@@ -347,6 +354,8 @@ async def async_setup_entry(hass, entry):
             _LOGGER.error('Historical energy sync stopped; previous data remains available')
 
     hass.services.async_register(DOMAIN,'sync',service_sync,schema=vol.Schema({}))
+    hass.services.async_register(DOMAIN, 'configure_grid_summary', service_grid_summary,
+                                 schema=GRID_SERVICE_SCHEMA, supports_response=SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, 'download_history', service_download,
                                  schema=vol.Schema({vol.Optional('full_backfill', default=False): cv.boolean}),
                                  supports_response=SupportsResponse.OPTIONAL)
@@ -435,6 +444,7 @@ async def async_setup_entry(hass, entry):
     sync_state['rate_recovery'] = rates_recovery
     sync_state['ev_downloads'] = ev_downloads
     sync_state['status_monitor'] = status_monitor
+    sync_state['grid_summary'] = grid_summary
     hass.data.setdefault(_SYNC_RUNTIME, {})[entry.entry_id] = sync_state
     await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
     notifications = EVHistoryNotifications(hass, entry.entry_id, status_monitor)
@@ -449,6 +459,8 @@ async def async_unload_entry(hass,entry):
     runtime = hass.data.get(_SYNC_RUNTIME, {}).pop(entry.entry_id, None)
     if runtime:
         runtime['stopped'] = True
+        runtime['grid_summary'].async_stop()
+        await runtime['grid_summary'].async_wait()
         runtime['ev_notifications'].async_stop()
         runtime['rate_recovery'].stopped = True
         await runtime['ev_downloads'].async_close()
@@ -457,6 +469,7 @@ async def async_unload_entry(hass,entry):
             pass
     await async_unload_portal(hass, entry)
     hass.services.async_remove(DOMAIN,'sync')
+    hass.services.async_remove(DOMAIN,'configure_grid_summary')
     hass.services.async_remove(DOMAIN,'download_history')
     hass.services.async_remove(DOMAIN,'recover_rates')
     hass.services.async_remove(DOMAIN,'recover_intelligent_rates')
