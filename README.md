@@ -14,7 +14,9 @@ stale or failed coverage. Preview is the default; publishing requires matching
 meter confirmation and does not change Energy settings. See the
 [solar source correction and grid history guide](docs/grid-summary.md).
 The grid feature passed 253 automated checks and isolated HA 2026.12.2 scheduled
-refresh/restart validation. It is disabled by default and is not deployed live.
+refresh/restart validation. It was deployed to the owner's live instance after
+an encrypted backup, with original statistics preserved. New installations
+keep it disabled until explicitly configured.
 The boundary follow-up preserves first-ever and sparse historical Energy API
 changes, while live counters still require adjacent hours. Earlier dated sections describe prior
 releases.

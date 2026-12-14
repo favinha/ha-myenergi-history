@@ -74,6 +74,13 @@ source supplies those hours. Stale means the latest included hour ended over two
 hours ago. Failure retains the previously published result, which must not be
 treated as a fresh total. No account or meter IDs appear in this status sensor.
 
+The [example status card](../examples/grid-summary-status-card.yaml) shows
+provisional values and missing hours together, plus the included-hour boundary
+and last refresh. This is the current sync status across all dates, independent
+of a selected historical chart date. The built-in Energy card customizer only
+controls its existing cards; the example can be placed on a regular dashboard
+with a link to Energy Summary.
+
 To stop refreshing, call the action with `enabled: false, apply: true`. Existing
 derived and original statistics remain. To roll back the display, reselect the
 original Energy sources; no historical-statistic deletion is necessary.
@@ -99,9 +106,7 @@ derived rows, and resumed refreshes. The read-only action preview also passed
 through Home Assistant's Actions UI after restart.
 
 The separate live solar source correction was backed up and verified against
-recorded production without rewriting statistics. **The combined grid code has
-not been deployed live**; live grid import continues to use its original delayed
-historical source until a separate deployment is authorized.
+recorded production without rewriting statistics.
 
 The live deployment preflight found first-ever and sparse supplier boundaries
 absent from the original two-day test sample. Version **0.3.0a10** adds regression
@@ -110,3 +115,16 @@ Energy display changes at those boundaries. The suite now has **253 checks**:
 91 pure calculations, 159 fixture checks and three current-release Recorder/
 lifecycle checks. Historical gaps are still reported; live fallback can fill
 only hours with adjacent recorded energy and cost counters.
+
+The owner then authorized live deployment. The build was installed after a fresh
+encrypted settings/history backup, with a separate private rollback copy of the
+original Energy preferences, charging dashboard and source files. Existing
+statistic identities, timestamps and values were preserved. The import energy
+and total-cost mappings were replaced by the new pair within the existing grid
+connection. Solar, battery, export/compensation and device-history settings were
+retained; whole-meter current demand now supplies grid power. The status card
+was added to the charging dashboard without replacing its existing cards.
+Historical Summary totals, provisional coverage, source gaps and a real live
+five-minute refresh were verified. Costs sourced from live readings continue
+to be estimates until supplier history arrives. Missing source history remains
+explicitly flagged instead of being presented as complete.

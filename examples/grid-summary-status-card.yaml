@@ -1,0 +1,30 @@
+type: markdown
+content: |
+  ## Grid history sync
+  {% set entity = 'sensor.grid_summary_status' %}
+  {% set status = states(entity) %}
+  {% set labels = {'historical': '✅ Supplier history available', 'provisional': '🕓 Provisional readings', 'incomplete': '⚠️ Incomplete history', 'stale': '⚠️ Stale data', 'failed': '🔴 Refresh failed', 'disabled': '⏸ Grid refresh disabled'} %}
+  **{{ labels.get(status, '⚠️ Status unavailable') }}**
+
+  {% if status in ['unknown', 'unavailable', 'failed', 'stale', 'disabled'] %}
+  Check the integration before relying on current totals. Previously recorded history is kept.
+
+  {% endif %}
+  {% if state_attr(entity, 'costs_are_provisional') %}
+  **Provisional energy and costs: {{ state_attr(entity, 'provisional_hours') | int(0) }} hours.** Live readings are estimates until supplier history arrives.
+
+  {% endif %}
+  {% set missing = state_attr(entity, 'missing_hours') | int(0) %}
+  {% if missing > 0 %}
+  **Missing hourly pairs: {{ missing }}.** Totals for affected periods are partial.
+
+  {% endif %}
+  {% set latest = state_attr(entity, 'latest_hour_end') %}
+  Latest included hour ends: **{{ (as_timestamp(latest) | timestamp_custom('%d %b %Y, %H:%M')) if latest else 'Not yet available' }}**
+
+  {% set checked = state_attr(entity, 'last_success') %}
+  Last successful refresh: **{{ (as_timestamp(checked) | timestamp_custom('%d %b %Y, %H:%M')) if checked else 'Not yet' }}**
+
+  [Open Energy Summary](/energy/overview)
+
+  *Sync status covers all dates. Selected-day figures are in Energy Summary.*
